@@ -7,12 +7,12 @@ window.ARTSPACE_CONFIG = {
   appName: "Artspace",
   tagline: "A free gallery for creative souls",
   packageName: "com.aistudio.artspace.kvnqwr",
-  webBaseUrl: "https://gen-lang-client-0132589539.web.app",
+  webBaseUrl: "https://anikkarmakar345-ctrl.github.io/Artspeace-",
   appScheme: "artspace",
 
   // Paste your direct published download links below (leave "" until published):
   downloads: {
-    androidApkUrl: "",       // e.g. "https://github.com/you/artspace/releases/latest/download/Artspace.apk"
+    androidApkUrl: "https://github.com/anikkarmakar345-ctrl/Artspeace-/releases/latest/download/Artspace.apk",
     googlePlayUrl: "",       // e.g. "https://play.google.com/store/apps/details?id=com.aistudio.artspace.kvnqwr"
     otherPlatformUrl: ""     // e.g. F-Droid, Galaxy Store, AppGallery, iOS TestFlight, etc.
   },

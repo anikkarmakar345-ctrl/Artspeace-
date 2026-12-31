@@ -52,12 +52,12 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="https"
-                    android:host="gen-lang-client-0132589539.web.app"
-                    android:pathPrefix="/post/" />
+                    android:host="anikkarmakar345-ctrl.github.io"
+                    android:pathPrefix="/Artspeace-/post/" />
                 <data
                     android:scheme="https"
-                    android:host="gen-lang-client-0132589539.web.app"
-                    android:pathPrefix="/p/" />
+                    android:host="anikkarmakar345-ctrl.github.io"
+                    android:pathPrefix="/Artspeace-/p/" />
             </intent-filter>
         </activity>
 

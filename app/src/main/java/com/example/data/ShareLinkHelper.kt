@@ -13,10 +13,10 @@ import com.example.model.ArtworkItem
 object ShareLinkHelper {
 
     /**
-     * Public Firebase Hosting base URL for the Artspace website.
+     * Public base URL for the live Artspace website (no trailing slash).
      * Update this constant when publishing to a custom domain.
      */
-    const val WEB_BASE_URL: String = "https://gen-lang-client-0132589539.web.app"
+    const val WEB_BASE_URL: String = "https://anikkarmakar345-ctrl.github.io/Artspeace-"
 
     /** Custom URI scheme used by the website's "Open in Artspace App" button. */
     const val APP_SCHEME: String = "artspace"
@@ -24,7 +24,10 @@ object ShareLinkHelper {
     /**
      * Host name extracted for AndroidManifest / deep-link matching.
      */
-    const val WEB_HOST: String = "gen-lang-client-0132589539.web.app"
+    const val WEB_HOST: String = "anikkarmakar345-ctrl.github.io"
+
+    /** Optional repo subpath when hosted on a GitHub Pages project site. */
+    const val WEB_BASE_PATH: String = "/Artspeace-"
 
     /**
      * Builds the canonical web share URL for a post.
@@ -80,9 +83,9 @@ object ShareLinkHelper {
      * Extracts an artwork ID from an incoming deep-link [Intent].
      * Supports:
      * - `artspace://post/{artworkId}`
-     * - `https://gen-lang-client-0132589539.web.app/post/{artworkId}`
-     * - `https://gen-lang-client-0132589539.web.app/p/{artworkId}`
-     * - `https://gen-lang-client-0132589539.web.app/?post={artworkId}`
+     * - `https://anikkarmakar345-ctrl.github.io/Artspeace-/post/{artworkId}`
+     * - `https://anikkarmakar345-ctrl.github.io/Artspeace-/p/{artworkId}`
+     * - `https://anikkarmakar345-ctrl.github.io/Artspeace-/?post={artworkId}`
      */
     fun parseArtworkId(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_VIEW) return null
@@ -92,14 +95,21 @@ object ShareLinkHelper {
         val host = uri.host?.lowercase().orEmpty()
 
         val idCandidate: String? = when {
-            scheme == APP_SCHEME && host == "post" -> {
-                uri.pathSegments.firstOrNull()
-            }
-            scheme == APP_SCHEME && host == "p" -> {
+            scheme == APP_SCHEME && (host == "post" || host == "p") -> {
                 uri.pathSegments.firstOrNull()
             }
             (scheme == "https" || scheme == "http") && host == WEB_HOST -> {
-                val segments = uri.pathSegments
+                val baseSegments = WEB_BASE_PATH.trim('/').split('/').filter { it.isNotEmpty() }
+                val rawSegments = uri.pathSegments
+                val segments = if (
+                    baseSegments.isNotEmpty() &&
+                    rawSegments.size >= baseSegments.size &&
+                    rawSegments.take(baseSegments.size).map { it.lowercase() } == baseSegments.map { it.lowercase() }
+                ) {
+                    rawSegments.drop(baseSegments.size)
+                } else {
+                    rawSegments
+                }
                 when {
                     segments.size >= 2 && (segments[0] == "post" || segments[0] == "p") -> segments[1]
                     else -> uri.getQueryParameter("post")
