@@ -23,9 +23,9 @@ downloads: {
 2. Keep `hosting.ignore` allowing `.well-known/assetlinks.json` to be deployed as `application/json`.
 
 ## 3. Deploy the website
-From the project root:
+- **GitHub Pages (Automatic):** Included at `.github/workflows/deploy-website.yml`. In your GitHub repo go to **Settings → Pages → Build and deployment → Source** and pick **GitHub Actions**. Every push touching `website/` automatically publishes it (including `/post/{id}` routing and `.well-known/assetlinks.json`).
 - **Firebase Hosting** (preconfigured in `firebase.json` for `https://gen-lang-client-0132589539.web.app`):
   ```bash
   firebase deploy --only hosting
   ```
-- **Or any static host** (Netlify, Vercel, Cloudflare Pages, GitHub Pages): upload the `website/` folder with SPA fallback to `index.html`. If you use a custom domain, update `WEB_BASE_URL` and `WEB_HOST` in `app/src/main/java/com/example/data/ShareLinkHelper.kt`, the `android:host` in `app/src/main/AndroidManifest.xml`, and `webBaseUrl` in `website/config.js`.
+- **Or any static host** (Netlify, Vercel, Cloudflare Pages): upload the `website/` folder with SPA fallback to `index.html`. If you publish on a GitHub Pages URL or custom domain, update `WEB_BASE_URL` and `WEB_HOST` in `app/src/main/java/com/example/data/ShareLinkHelper.kt`, the `android:host` in `app/src/main/AndroidManifest.xml`, and `webBaseUrl` in `website/config.js`.

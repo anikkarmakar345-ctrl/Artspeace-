@@ -1,6 +1,12 @@
 (() => {
   const CFG = window.ARTSPACE_CONFIG || {};
   const PAGE_SIZE = 36;
+  const BASE_PATH = (() => {
+    const raw = document.querySelector('meta[name="artspace-base"]')?.getAttribute("content") || "";
+    const trimmed = raw.trim().replace(/\/+$/, "");
+    if (!trimmed || trimmed === "/") return "";
+    return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  })();
 
   const state = {
     catalog: [],
@@ -94,9 +100,12 @@
     });
   }
 
-  // Route parsing: /post/{id}, /p/{id}, or ?post={id}
+  // Route parsing: {BASE_PATH}/post/{id}, {BASE_PATH}/p/{id}, or ?post={id}
   function parsePostRoute() {
-    const path = window.location.pathname || "/";
+    let path = window.location.pathname || "/";
+    if (BASE_PATH && path.startsWith(BASE_PATH)) {
+      path = path.slice(BASE_PATH.length) || "/";
+    }
     const params = new URLSearchParams(window.location.search);
 
     const match = path.match(/^\/(?:post|p)\/([^/?#]+)/i);
@@ -115,7 +124,7 @@
   }
 
   function buildPostPath(id) {
-    return `/post/${encodeURIComponent(id)}`;
+    return `${BASE_PATH}/post/${encodeURIComponent(id)}`;
   }
 
   function buildAppDeepLink(id) {
@@ -394,7 +403,7 @@
   }
 
   function navigateHome() {
-    history.pushState({}, "", "/");
+    history.pushState({}, "", `${BASE_PATH}/`);
     renderRoute();
   }
 
@@ -409,7 +418,7 @@
 
   async function loadCatalog() {
     try {
-      const resp = await fetch("/data/curated_artworks.json");
+      const resp = await fetch(`${BASE_PATH}/data/curated_artworks.json`);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const items = await resp.json();
       state.catalog = Array.isArray(items) ? items : [];

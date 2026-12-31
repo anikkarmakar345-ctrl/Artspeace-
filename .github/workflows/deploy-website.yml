@@ -1,0 +1,86 @@
+name: Deploy Artspace Website to GitHub Pages
+
+on:
+  push:
+    branches: ["main", "master"]
+    paths:
+      - "website/**"
+      - ".github/workflows/deploy-website.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup GitHub Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Prepare static site with subpath routing
+        env:
+          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+        run: |
+          rm -rf _site
+          mkdir -p _site
+          cp -r website/. _site/
+          touch _site/.nojekyll
+
+          python3 - << 'PY'
+          import os, re
+          from pathlib import Path
+
+          base = os.environ.get("PAGES_BASE_PATH", "").strip().rstrip("/")
+          if base == "/":
+              base = ""
+          if base and not base.startswith("/"):
+              base = "/" + base
+
+          index_path = Path("_site/index.html")
+          html = index_path.read_text(encoding="utf-8")
+
+          # Inject detected GitHub Pages base path for app.js
+          html = re.sub(
+              r'<meta name="artspace-base" content="[^"]*"\s*/>',
+              f'<meta name="artspace-base" content="{base}" />',
+              html,
+              count=1,
+          )
+
+          # Prefix root-relative local asset/link paths when hosted on a repo subpath
+          if base:
+              for attr in ("href", "src"):
+                  html = re.sub(
+                      rf'{attr}="/(?!/)([^"]*)"',
+                      lambda m: f'{attr}="{base}/{m.group(1)}"',
+                      html,
+                  )
+
+          index_path.write_text(html, encoding="utf-8")
+          # SPA fallback so /post/{id} and /p/{id} resolve on GitHub Pages
+          Path("_site/404.html").write_text(html, encoding="utf-8")
+          print(f"Prepared _site with BASE_PATH='{base}'")
+          PY
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
