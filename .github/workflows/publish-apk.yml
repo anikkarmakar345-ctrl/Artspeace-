@@ -27,10 +27,23 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
+
+      - name: Write google-services.json if secret is configured
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ] && [ ! -f app/google-services.json ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Wrote app/google-services.json from secret."
+          elif [ -f app/google-services.json ]; then
+            echo "Using repository app/google-services.json."
+          else
+            echo "No GOOGLE_SERVICES_JSON secret set; building without google-services.json (add secret to enable Google Sign-In & Firestore)."
+          fi
 
       - name: Accept Android SDK licenses & install required platform
         run: |
