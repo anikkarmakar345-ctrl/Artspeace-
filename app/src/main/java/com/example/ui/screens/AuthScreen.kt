@@ -203,7 +203,7 @@ fun AuthScreen(
                     orbitAngle = orbitAngle,
                     shineProgress = shineProgress,
                     modifier = Modifier
-                        .size(220.dp)
+                        .size(132.dp)
                         .testTag("auth_logo_showcase")
                 )
 
@@ -688,7 +688,7 @@ private fun PainterlyBlendedLogo(
         // 2. Cleanly blended transparent geometric A emblem with subtle ambient float & shine
         Box(
             modifier = Modifier
-                .size(164.dp)
+                .size(84.dp)
                 .graphicsLayer {
                     translationY = floatOffsetDp.dp.toPx()
                     scaleX = logoBreathScale
