@@ -115,7 +115,7 @@ fun onGoogleSignInClicked(
         false
     }
     if (!hasFirebase) {
-        onAuthError("Google Sign-In isn't configured in this APK build yet. Tap Continue as Guest to browse Artspace, or add GOOGLE_SERVICES_JSON secret to GitHub.")
+        onAuthError("Google Sign-In is unavailable in this build right now. Tap Continue as Guest to browse and save art on this device.")
         return
     }
     val clientId = resolveDefaultWebClientId(context) ?: run {
