@@ -105,17 +105,37 @@ jobs:
           fi
           ls -lh dist/Artspace.apk
 
+      - name: Verify APK signature & print diagnostics
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          echo "## Artspace APK Build Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "- File size: $(du -h dist/Artspace.apk | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f app/google-services.json ]; then
+            echo '- Firebase (`google-services.json`): **INCLUDED** (Google Sign-In & Firestore active)' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '- Firebase (`google-services.json`): **MISSING** (Guest mode only — add `GOOGLE_SERVICES_JSON` secret for Google Sign-In & cloud sync)' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs dist/Artspace.apk | tee /tmp/apksig.txt
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            grep -E "SHA-256|SHA-1" /tmp/apksig.txt >> "$GITHUB_STEP_SUMMARY" || true
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Artspace-APK
           path: dist/Artspace.apk
+          if-no-files-found: error
 
       - name: Publish Artspace.apk to GitHub Releases (latest)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: Artspace Latest APK
+          name: Artspace Latest APK (v1.1)
           body: "Download `Artspace.apk` directly to install the latest build of Artspace on Android."
           make_latest: "true"
+          overwrite: true
           files: dist/Artspace.apk
