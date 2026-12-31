@@ -1,0 +1,6 @@
+{
+  "name": "Artspace",
+  "description": "A free creative community gallery to share, discover, save, download, and share artwork.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,294 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user's private profile and safety settings stored strictly under their UID (no email PII duplicated from Firebase Auth).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "username": { "type": "string", "description": "Public display username (2-32 chars)." },
+        "bio": { "type": "string", "description": "Short biography (0-240 chars)." },
+        "avatarUrl": { "type": "string", "description": "Optional HTTPS avatar image URL." },
+        "privateAccount": { "type": "boolean", "description": "Whether the user's profile card is hidden from other members." },
+        "hideActivity": { "type": "boolean", "description": "Whether the user's likes/saves activity is kept private." },
+        "birthYear": { "type": "integer", "description": "User's birth year (0 if unset, or 1900..current year) used for 18+ upload and Family Mode checks." },
+        "ageVerificationSource": { "type": "string", "enum": ["unset", "manual", "google_play", "google_oauth"], "description": "Source of age confirmation." },
+        "familyMode": { "type": "boolean", "description": "When true (default), hides all 18+ mature content across feeds. Locked true for users under 18 or unset age." },
+        "copyrightStrikes": { "type": "integer", "description": "Monotonic count of copyright claim warnings (0-3; 4th triggers account deletion)." },
+        "lastCopyrightMatchTitle": { "type": "string", "description": "Title of the most recently matched copyrighted artwork." },
+        "lastCopyrightMatchCreator": { "type": "string", "description": "Creator username of the most recently matched copyrighted artwork." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "username", "bio", "privateAccount", "hideActivity", "createdAt", "updatedAt"]
+    },
+    "Artwork": {
+      "title": "Artwork",
+      "description": "Lightweight artwork feed document referencing either an HTTPS image URL or an artwork_media document.",
+      "type": "object",
+      "properties": {
+        "creatorId": { "type": "string", "description": "UID of the creator who published the artwork." },
+        "creatorUsername": { "type": "string", "description": "Display username of the creator at publish time." },
+        "title": { "type": "string", "description": "Artwork title (2-80 chars)." },
+        "description": { "type": "string", "description": "Artwork description (0-600 chars)." },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Sketches",
+            "Wallpapers",
+            "Digital Paintings",
+            "Illustrations",
+            "Photography",
+            "Anime Art",
+            "Nature Art",
+            "Gaming Video",
+            "Anime Video",
+            "Edited Video",
+            "Nature Videos",
+            "3D & Motion",
+            "Art Time-Lapse",
+            "Short Films",
+            "Cinematic Reels",
+            "Other"
+          ]
+        },
+        "imageUrl": { "type": "string", "description": "Direct HTTPS image URL when externally hosted; empty string when inline media is used." },
+        "videoUrl": { "type": "string", "description": "Direct HTTPS video URL when externally hosted; empty string for images or inline videos." },
+        "mediaType": { "type": "string", "enum": ["image", "video"], "description": "Whether the artwork is an image or video post." },
+        "durationSec": { "type": "integer", "description": "Video duration in seconds (0 for images)." },
+        "hasInlineMedia": { "type": "boolean", "description": "True if full media resides in /artwork_media/{artworkId}." },
+        "thumbnailBase64": { "type": "string", "description": "Compact JPEG preview/poster frame (<= 140000 chars) for fast masonry grid rendering." },
+        "aspectRatio": { "type": "number", "description": "Width-to-height ratio (0.5 to 2.5) for masonry card sizing." },
+        "madeWithAi": { "type": "boolean", "description": "True if created with AI generation tools; false if human-made." },
+        "matureContent": { "type": "boolean", "description": "True if artwork is rated 18+ mature (restricted to adult uploaders and hidden in Family Mode)." },
+        "hashtags": { "type": "array", "items": { "type": "string" }, "description": "Up to 10 normalized hashtags (without leading #)." },
+        "mediaHash": { "type": "string", "description": "SHA-256 hex fingerprint of the normalized URL or media bytes for duplicate detection." },
+        "perceptualHash": { "type": "string", "description": "64-bit dHash hex fingerprint of uploaded images for visual copy detection." },
+        "moderationStatus": { "type": "string", "enum": ["approved", "flagged", "removed"] },
+        "likeCount": { "type": "integer", "description": "Non-negative count of likes." },
+        "saveCount": { "type": "integer", "description": "Non-negative count of saves." },
+        "reportCount": { "type": "integer", "description": "Non-negative count of moderation reports." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["creatorId", "creatorUsername", "title", "description", "category", "imageUrl", "hasInlineMedia", "aspectRatio", "moderationStatus", "likeCount", "saveCount", "reportCount", "createdAt", "updatedAt"]
+    },
+    "ArtworkMedia": {
+      "title": "ArtworkMedia",
+      "description": "High-resolution compressed JPEG payload separated from /artworks feed documents to keep list reads fast.",
+      "type": "object",
+      "properties": {
+        "creatorId": { "type": "string", "description": "UID of the creator who owns this media asset." },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "video/mp4"] },
+        "imageBase64": { "type": "string", "description": "Base64-encoded compressed JPEG or MP4 clip (<= 750000 chars)." },
+        "widthPx": { "type": "integer", "description": "Image width in pixels." },
+        "heightPx": { "type": "integer", "description": "Image height in pixels." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["creatorId", "mimeType", "imageBase64", "widthPx", "heightPx", "createdAt"]
+    },
+    "UserLike": {
+      "title": "UserLike",
+      "description": "Tracks an artwork liked by a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "artworkId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "artworkId", "createdAt"]
+    },
+    "SavedArtwork": {
+      "title": "SavedArtwork",
+      "description": "Bookmarked artwork reference and display snapshot owned by a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "artworkId": { "type": "string" },
+        "title": { "type": "string" },
+        "creatorUsername": { "type": "string" },
+        "creatorId": { "type": "string" },
+        "category": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "videoUrl": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["image", "video"] },
+        "durationSec": { "type": "integer" },
+        "hasInlineMedia": { "type": "boolean" },
+        "thumbnailBase64": { "type": "string" },
+        "aspectRatio": { "type": "number" },
+        "madeWithAi": { "type": "boolean" },
+        "matureContent": { "type": "boolean" },
+        "hashtags": { "type": "array", "items": { "type": "string" } },
+        "showcase": { "type": "boolean" },
+        "showcaseKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "artworkId", "title", "creatorUsername", "creatorId", "category", "imageUrl", "hasInlineMedia", "aspectRatio", "showcase", "createdAt"]
+    },
+    "BlockedUser": {
+      "title": "BlockedUser",
+      "description": "Creator blocked by the user to hide their posts from the user's feed.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "blockedUserId": { "type": "string" },
+        "blockedUsername": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "blockedUserId", "blockedUsername", "createdAt"]
+    },
+    "ContentReport": {
+      "title": "ContentReport",
+      "description": "Moderation or copyright report submitted by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "artworkId": { "type": "string" },
+        "artworkTitle": { "type": "string" },
+        "creatorId": { "type": "string" },
+        "reason": { "type": "string", "enum": ["Inappropriate Content", "Copyright Infringement", "Spam or Scam", "Harassment", "Other"] },
+        "details": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "reviewed", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "artworkId", "artworkTitle", "creatorId", "reason", "details", "status", "createdAt"]
+    },
+    "ArtworkComment": {
+      "title": "ArtworkComment",
+      "description": "Community comment on an artwork post.",
+      "type": "object",
+      "properties": {
+        "artworkId": { "type": "string", "description": "ID of the artwork receiving the comment." },
+        "authorId": { "type": "string", "description": "Firebase Auth UID of the commenter." },
+        "authorUsername": { "type": "string", "description": "Display username of the commenter." },
+        "text": { "type": "string", "description": "Comment body (1-500 chars)." },
+        "moderationStatus": { "type": "string", "enum": ["approved", "flagged", "removed"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["artworkId", "authorId", "authorUsername", "text", "moderationStatus", "createdAt", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Weekly creator leaderboard participation record keyed by {weekId}_{userId}.",
+      "type": "object",
+      "properties": {
+        "weekId": { "type": "string", "description": "UTC ISO week identifier, e.g. 2026-W53." },
+        "userId": { "type": "string", "description": "Firebase Auth UID of the participating creator." },
+        "username": { "type": "string", "description": "Display username of the creator (2-40 chars)." },
+        "avatarUrl": { "type": "string", "description": "Optional HTTPS avatar URL." },
+        "tagline": { "type": "string", "description": "Optional short creator pitch for the week (0-120 chars)." },
+        "likeCount": { "type": "integer", "description": "Direct weekly leaderboard votes/likes received (>= 0)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["weekId", "userId", "username", "tagline", "likeCount", "createdAt", "updatedAt"]
+    },
+    "LeaderboardVote": {
+      "title": "LeaderboardVote",
+      "description": "Tracks a direct weekly leaderboard vote/like cast by a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "entryId": { "type": "string" },
+        "weekId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "entryId", "weekId", "createdAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Strictly minimal public creator profile visible to other signed-in users (name, avatar, Traker/Traking counts only).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "avatarUrl": { "type": "string" },
+        "trakerCount": { "type": "integer" },
+        "trakingCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "trakerCount", "trakingCount", "updatedAt"]
+    },
+    "TrakerEntry": {
+      "title": "TrakerEntry",
+      "description": "Follower edge under /public_profiles/{targetUserId}/trakers/{followerUserId}.",
+      "type": "object",
+      "properties": {
+        "targetUserId": { "type": "string" },
+        "followerUserId": { "type": "string" },
+        "followerUsername": { "type": "string" },
+        "followerAvatarUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUserId", "followerUserId", "followerUsername", "createdAt"]
+    },
+    "TrakingEntry": {
+      "title": "TrakingEntry",
+      "description": "Following edge under /users/{userId}/traking/{targetUserId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "targetUserId": { "type": "string" },
+        "targetUsername": { "type": "string" },
+        "targetAvatarUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "targetUserId", "targetUsername", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile and privacy settings."
+    },
+    "/artworks/{artworkId}": {
+      "schema": { "$ref": "#/entities/Artwork" },
+      "description": "Community artwork metadata feed."
+    },
+    "/artwork_media/{artworkId}": {
+      "schema": { "$ref": "#/entities/ArtworkMedia" },
+      "description": "Separated compressed JPEG storage for phone-gallery artwork uploads."
+    },
+    "/users/{userId}/likes/{artworkId}": {
+      "schema": { "$ref": "#/entities/UserLike" },
+      "description": "Artworks liked by the user."
+    },
+    "/users/{userId}/saved/{artworkId}": {
+      "schema": { "$ref": "#/entities/SavedArtwork" },
+      "description": "Bookmarked artworks saved by the user."
+    },
+    "/users/{userId}/blocked/{blockedUserId}": {
+      "schema": { "$ref": "#/entities/BlockedUser" },
+      "description": "Creators blocked by the user."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ContentReport" },
+      "description": "Immutable content moderation and copyright reports."
+    },
+    "/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/ArtworkComment" },
+      "description": "Community comments on uploaded and curated artwork posts."
+    },
+    "/leaderboard_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Weekly creator leaderboard entries, reset every Monday 00:00 UTC."
+    },
+    "/users/{userId}/leaderboard_votes/{entryId}": {
+      "schema": { "$ref": "#/entities/LeaderboardVote" },
+      "description": "Per-user record of direct votes cast on weekly leaderboard entries."
+    },
+    "/public_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Minimal public profile exposing only display name, avatar, Traker count, and Traking count."
+    },
+    "/public_profiles/{userId}/trakers/{followerUserId}": {
+      "schema": { "$ref": "#/entities/TrakerEntry" },
+      "description": "Users who are Traking this creator."
+    },
+    "/users/{userId}/traking/{targetUserId}": {
+      "schema": { "$ref": "#/entities/TrakingEntry" },
+      "description": "Owner-only list of creators this user is Traking."
+    }
+  }
+}

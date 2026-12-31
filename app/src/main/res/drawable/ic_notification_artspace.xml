@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="#FFFFFF">
+    <!-- Minimalist monochrome Artspace arch monogram for the Android status bar -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,3C7.86,3 4.5,6.36 4.5,10.5V20.5H7.2V10.5C7.2,7.85 9.35,5.7 12,5.7C14.65,5.7 16.8,7.85 16.8,10.5V17.8H12.2C11.1,17.8 10.2,16.9 10.2,15.8C10.2,14.7 11.1,13.8 12.2,13.8H14.1V11.2H12.2C9.66,11.2 7.6,13.26 7.6,15.8C7.6,18.34 9.66,20.4 12.2,20.4H19.5V10.5C19.5,6.36 16.14,3 12,3Z" />
+</vector>

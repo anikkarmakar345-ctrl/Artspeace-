@@ -1,0 +1,688 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all access by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Security Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidCategory(category) {
+      return category in [
+        'Sketches',
+        'Wallpapers',
+        'Digital Paintings',
+        'Illustrations',
+        'Photography',
+        'Anime Art',
+        'Nature Art',
+        'Gaming Video',
+        'Anime Video',
+        'Edited Video',
+        'Nature Videos',
+        '3D & Motion',
+        'Art Time-Lapse',
+        'Short Films',
+        'Cinematic Reels',
+        'Other'
+      ];
+    }
+
+    function isValidReportReason(reason) {
+      return reason in [
+        'Inappropriate Content',
+        'Copyright Infringement',
+        'Spam or Scam',
+        'Harassment',
+        'Other'
+      ];
+    }
+
+    function isValidImageUrl(url) {
+      return url is string &&
+             url.size() <= 1000 &&
+             (url.size() == 0 || url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    function isValidAvatarUrl(url) {
+      return url is string && (
+        url.size() == 0 ||
+        (url.size() <= 1000 && (url.matches('^https://.*') || url.matches('^http://.*'))) ||
+        (url.size() <= 45000 && url.size() > 23 && url[0:23] == 'data:image/jpeg;base64,')
+      );
+    }
+
+    function isAdultBirthYear(year) {
+      return year is int && year >= 1900 && year <= request.time.year() - 18;
+    }
+
+    function isAdultUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+             isAdultBirthYear(get(/databases/$(database)/documents/users/$(userId)).data.get('birthYear', 0));
+    }
+
+    function isValidLinksList(links) {
+      return links is list && links.size() <= 5;
+    }
+
+    function isValidExternalLink(url) {
+      return url is string &&
+             url.size() <= 400 &&
+             (url.size() == 0 || url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    // --- Entity Validation Helpers ---
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.username is string &&
+             data.username.size() >= 2 && data.username.size() <= 32 &&
+             data.bio is string &&
+             data.bio.size() <= 240 &&
+             (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl)) &&
+             (!('profileLinks' in data) || isValidLinksList(data.profileLinks)) &&
+             data.privateAccount is bool &&
+             data.hideActivity is bool &&
+             (!('birthYear' in data) || data.birthYear == 0 || (data.birthYear is int && data.birthYear >= 1900 && data.birthYear <= request.time.year())) &&
+             (!('ageVerificationSource' in data) || data.ageVerificationSource in ['unset', 'manual', 'google_play', 'google_oauth']) &&
+             (!('familyMode' in data) || data.familyMode is bool) &&
+             (!('familyMode' in data) || data.familyMode == true || isAdultBirthYear(data.get('birthYear', 0))) &&
+             (!('copyrightStrikes' in data) || (data.copyrightStrikes is int && data.copyrightStrikes >= 0 && data.copyrightStrikes <= 4)) &&
+             (!('lastCopyrightMatchTitle' in data) || (data.lastCopyrightMatchTitle is string && data.lastCopyrightMatchTitle.size() <= 100)) &&
+             (!('lastCopyrightMatchCreator' in data) || (data.lastCopyrightMatchCreator is string && data.lastCopyrightMatchCreator.size() <= 60)) &&
+             (!('matureStrikes' in data) || (data.matureStrikes is int && data.matureStrikes >= 0 && data.matureStrikes <= 4)) &&
+             (!('lastMatureReason' in data) || (data.lastMatureReason is string && data.lastMatureReason.size() <= 160)) &&
+             data.createdAt is timestamp &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSavedCollection(data, userId) {
+      return data.userId == userId &&
+             data.name is string &&
+             data.name.size() >= 1 && data.name.size() <= 40 &&
+             data.artworkIds is list &&
+             data.artworkIds.size() <= 200 &&
+             data.createdAt is timestamp &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidHashtags(tags) {
+      return tags is list && tags.size() <= 10;
+    }
+
+    function isValidArtwork(data) {
+      return data.creatorId is string &&
+             data.creatorId.size() >= 1 && data.creatorId.size() <= 128 &&
+             data.creatorUsername is string &&
+             data.creatorUsername.size() >= 2 && data.creatorUsername.size() <= 40 &&
+             (!('creatorAvatarUrl' in data) || isValidAvatarUrl(data.creatorAvatarUrl)) &&
+             data.title is string &&
+             data.title.size() >= 2 && data.title.size() <= 80 &&
+             data.description is string &&
+             data.description.size() <= 600 &&
+             isValidCategory(data.category) &&
+             isValidImageUrl(data.imageUrl) &&
+             (!('videoUrl' in data) || isValidImageUrl(data.videoUrl)) &&
+             (!('mediaType' in data) || data.mediaType in ['image', 'video']) &&
+             (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 7200)) &&
+             data.hasInlineMedia is bool &&
+             (!('thumbnailBase64' in data) || (data.thumbnailBase64 is string && data.thumbnailBase64.size() <= 160000)) &&
+             (!('extraThumbnailsBase64' in data) || (data.extraThumbnailsBase64 is list && data.extraThumbnailsBase64.size() <= 5)) &&
+             (!('photoCount' in data) || (data.photoCount is int && data.photoCount >= 1 && data.photoCount <= 6)) &&
+             (!('externalLink' in data) || isValidExternalLink(data.externalLink)) &&
+             data.aspectRatio is number &&
+             data.aspectRatio >= 0.4 && data.aspectRatio <= 2.6 &&
+             (!('madeWithAi' in data) || data.madeWithAi is bool) &&
+             (!('matureContent' in data) || data.matureContent is bool) &&
+             (!('hashtags' in data) || isValidHashtags(data.hashtags)) &&
+             (!('mediaHash' in data) || (data.mediaHash is string && data.mediaHash.size() <= 64)) &&
+             (!('perceptualHash' in data) || (data.perceptualHash is string && data.perceptualHash.size() <= 16)) &&
+             data.moderationStatus in ['approved', 'flagged', 'removed'] &&
+             data.likeCount is int && data.likeCount >= 0 &&
+             data.saveCount is int && data.saveCount >= 0 &&
+             data.reportCount is int && data.reportCount >= 0 &&
+             data.createdAt is timestamp &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidArtworkMedia(data) {
+      return data.creatorId is string &&
+             data.creatorId.size() >= 1 && data.creatorId.size() <= 128 &&
+             data.mimeType in ['image/jpeg', 'video/mp4'] &&
+             data.imageBase64 is string &&
+             data.imageBase64.size() >= 16 && data.imageBase64.size() <= 750000 &&
+             data.widthPx is int && data.widthPx >= 16 && data.widthPx <= 4096 &&
+             data.heightPx is int && data.heightPx >= 16 && data.heightPx <= 4096 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidUserLike(data, userId, artworkId) {
+      return data.userId == userId &&
+             data.artworkId == artworkId &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidSavedArtwork(data, userId, artworkId) {
+      return data.userId == userId &&
+             data.artworkId == artworkId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.creatorUsername is string && data.creatorUsername.size() >= 1 && data.creatorUsername.size() <= 40 &&
+             (!('creatorAvatarUrl' in data) || isValidAvatarUrl(data.creatorAvatarUrl)) &&
+             data.creatorId is string && data.creatorId.size() >= 1 && data.creatorId.size() <= 128 &&
+             isValidCategory(data.category) &&
+             isValidImageUrl(data.imageUrl) &&
+             (!('videoUrl' in data) || isValidImageUrl(data.videoUrl)) &&
+             (!('mediaType' in data) || data.mediaType in ['image', 'video']) &&
+             (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 7200)) &&
+             data.hasInlineMedia is bool &&
+             (!('thumbnailBase64' in data) || (data.thumbnailBase64 is string && data.thumbnailBase64.size() <= 160000)) &&
+             (!('extraThumbnailsBase64' in data) || (data.extraThumbnailsBase64 is list && data.extraThumbnailsBase64.size() <= 5)) &&
+             (!('photoCount' in data) || (data.photoCount is int && data.photoCount >= 1 && data.photoCount <= 6)) &&
+             (!('externalLink' in data) || isValidExternalLink(data.externalLink)) &&
+             data.aspectRatio is number && data.aspectRatio >= 0.4 && data.aspectRatio <= 2.6 &&
+             (!('madeWithAi' in data) || data.madeWithAi is bool) &&
+             (!('matureContent' in data) || data.matureContent is bool) &&
+             (!('hashtags' in data) || isValidHashtags(data.hashtags)) &&
+             data.showcase is bool &&
+             (!('showcaseKey' in data) || (data.showcaseKey is string && data.showcaseKey.size() <= 64)) &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidBlockedUser(data, userId, blockedUserId) {
+      return data.userId == userId &&
+             data.blockedUserId == blockedUserId &&
+             data.blockedUsername is string &&
+             data.blockedUsername.size() >= 1 && data.blockedUsername.size() <= 40 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidReport(data) {
+      return data.reporterId is string &&
+             data.reporterId.size() >= 1 && data.reporterId.size() <= 128 &&
+             data.artworkId is string && isValidId(data.artworkId) &&
+             data.artworkTitle is string && data.artworkTitle.size() >= 1 && data.artworkTitle.size() <= 80 &&
+             data.creatorId is string && data.creatorId.size() >= 1 && data.creatorId.size() <= 128 &&
+             isValidReportReason(data.reason) &&
+             data.details is string && data.details.size() <= 500 &&
+             data.status in ['pending', 'reviewed', 'resolved'] &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidComment(data) {
+      return data.artworkId is string && isValidId(data.artworkId) &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorUsername is string && data.authorUsername.size() >= 2 && data.authorUsername.size() <= 40 &&
+             (!('authorAvatarUrl' in data) || isValidAvatarUrl(data.authorAvatarUrl)) &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
+             data.moderationStatus in ['approved', 'flagged', 'removed'] &&
+             data.createdAt is timestamp &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWeekId(weekId) {
+      return weekId is string && weekId.matches('^\\d{4}-W\\d{2}$');
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return isValidWeekId(data.weekId) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.username is string && data.username.size() >= 2 && data.username.size() <= 40 &&
+             (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl)) &&
+             data.tagline is string && data.tagline.size() <= 120 &&
+             data.likeCount is int && data.likeCount >= 0 &&
+             data.createdAt is timestamp &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLeaderboardVote(data, userId, entryId) {
+      return data.userId == userId &&
+             data.entryId == entryId &&
+             isValidWeekId(data.weekId) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidPublicProfile(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.username is string &&
+             data.username.size() >= 2 && data.username.size() <= 40 &&
+             (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl)) &&
+             (!('profileLinks' in data) || isValidLinksList(data.profileLinks)) &&
+             data.trakerCount is int && data.trakerCount >= 0 &&
+             data.trakingCount is int && data.trakingCount >= 0 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTrakerEdge(data, targetUserId, followerUserId) {
+      return data.targetUserId == targetUserId &&
+             data.followerUserId == followerUserId &&
+             followerUserId != targetUserId &&
+             data.followerUsername is string &&
+             data.followerUsername.size() >= 2 && data.followerUsername.size() <= 40 &&
+             (!('followerAvatarUrl' in data) || isValidAvatarUrl(data.followerAvatarUrl)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidTrakingEdge(data, userId, targetUserId) {
+      return data.userId == userId &&
+             data.targetUserId == targetUserId &&
+             targetUserId != userId &&
+             data.targetUsername is string &&
+             data.targetUsername.size() >= 2 && data.targetUsername.size() <= 40 &&
+             (!('targetAvatarUrl' in data) || isValidAvatarUrl(data.targetAvatarUrl)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // --- Collection Rules ---
+
+    // 1. User profiles & private settings (strictly owner-isolated)
+    match /users/{userId} {
+      allow get, list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == userId &&
+                        incoming().keys().hasAll(['userId', 'username', 'bio', 'privateAccount', 'hideActivity', 'createdAt', 'updatedAt']) &&
+                        incoming().keys().hasOnly(['userId', 'username', 'bio', 'avatarUrl', 'profileLinks', 'privateAccount', 'hideActivity', 'birthYear', 'ageVerificationSource', 'familyMode', 'copyrightStrikes', 'lastCopyrightMatchTitle', 'lastCopyrightMatchCreator', 'matureStrikes', 'lastMatureReason', 'createdAt', 'updatedAt']) &&
+                        (!('copyrightStrikes' in incoming()) || incoming().copyrightStrikes == 0) &&
+                        (!('matureStrikes' in incoming()) || incoming().matureStrikes == 0) &&
+                        isValidTimestamp(incoming().createdAt) &&
+                        isValidUserProfile(incoming());
+
+       allow update: if isOwner(userId) &&
+                        isValidId(userId) &&
+                        isValidUserProfile(incoming()) &&
+                        incoming().userId == existing().userId &&
+                        incoming().createdAt == existing().createdAt &&
+                        incoming().diff(existing()).affectedKeys().hasOnly(['username', 'bio', 'avatarUrl', 'profileLinks', 'privateAccount', 'hideActivity', 'birthYear', 'ageVerificationSource', 'familyMode', 'copyrightStrikes', 'lastCopyrightMatchTitle', 'lastCopyrightMatchCreator', 'matureStrikes', 'lastMatureReason', 'updatedAt']) &&
+                       (
+                         !('copyrightStrikes' in incoming().diff(existing()).affectedKeys()) ||
+                         (incoming().copyrightStrikes == existing().get('copyrightStrikes', 0) + 1)
+                       ) &&
+                       (
+                         !('matureStrikes' in incoming().diff(existing()).affectedKeys()) ||
+                         (incoming().matureStrikes == existing().get('matureStrikes', 0) + 1)
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 1a. Liked artworks subcollection
+      match /likes/{artworkId} {
+        allow get: if isOwner(userId) && isValidId(artworkId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(artworkId) &&
+                         incoming().keys().hasAll(['userId', 'artworkId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'artworkId', 'createdAt']) &&
+                         isValidUserLike(incoming(), userId, artworkId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(artworkId);
+      }
+
+      // 1b. Saved/bookmarked artworks subcollection
+      match /saved/{artworkId} {
+        allow get: if isOwner(userId) && isValidId(artworkId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(artworkId) &&
+                         incoming().keys().hasAll(['userId', 'artworkId', 'title', 'creatorUsername', 'creatorId', 'category', 'imageUrl', 'hasInlineMedia', 'aspectRatio', 'showcase', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'artworkId', 'title', 'creatorUsername', 'creatorAvatarUrl', 'creatorId', 'category', 'imageUrl', 'videoUrl', 'mediaType', 'durationSec', 'hasInlineMedia', 'thumbnailBase64', 'extraThumbnailsBase64', 'photoCount', 'externalLink', 'aspectRatio', 'madeWithAi', 'matureContent', 'hashtags', 'showcase', 'showcaseKey', 'createdAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidSavedArtwork(incoming(), userId, artworkId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(artworkId) &&
+                         isValidSavedArtwork(incoming(), userId, artworkId) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'creatorUsername', 'creatorAvatarUrl', 'category', 'imageUrl', 'thumbnailBase64', 'extraThumbnailsBase64', 'photoCount', 'externalLink', 'madeWithAi', 'matureContent', 'hashtags']);
+
+        allow delete: if isOwner(userId) && isValidId(artworkId);
+      }
+
+      // 1b-ii. Named saved-post collages / collections (strictly owner-isolated)
+      match /collections/{collectionId} {
+        allow get, list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(collectionId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'artworkIds', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'artworkIds', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidSavedCollection(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(collectionId) &&
+                         isValidSavedCollection(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'artworkIds', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(collectionId);
+      }
+
+      // 1c. Blocked users subcollection
+      match /blocked/{blockedUserId} {
+        allow get: if isOwner(userId) && isValidId(blockedUserId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(blockedUserId) &&
+                         blockedUserId != userId &&
+                         incoming().keys().hasAll(['userId', 'blockedUserId', 'blockedUsername', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'blockedUserId', 'blockedUsername', 'createdAt']) &&
+                         isValidBlockedUser(incoming(), userId, blockedUserId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(blockedUserId);
+      }
+
+      // Per-user weekly leaderboard vote tracking (owner-only)
+      match /leaderboard_votes/{entryId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(entryId) &&
+                         incoming().keys().hasAll(['userId', 'entryId', 'weekId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'entryId', 'weekId', 'createdAt']) &&
+                         isValidLeaderboardVote(incoming(), userId, entryId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(entryId);
+      }
+
+      // Per-user list of creators they are Traking (owner-only)
+      match /traking/{targetUserId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(targetUserId) &&
+                         targetUserId != userId &&
+                         incoming().keys().hasAll(['userId', 'targetUserId', 'targetUsername', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'targetUserId', 'targetUsername', 'targetAvatarUrl', 'createdAt']) &&
+                         isValidTrakingEdge(incoming(), userId, targetUserId);
+        allow update: if isOwner(userId) &&
+                         isValidId(targetUserId) &&
+                         isValidTrakingEdge(incoming(), userId, targetUserId) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['targetUsername', 'targetAvatarUrl']);
+        allow delete: if isOwner(userId) && isValidId(targetUserId);
+      }
+    }
+
+    // 2. Public Artwork feed metadata
+    match /artworks/{artworkId} {
+      allow get: if isSignedIn() &&
+                    isValidId(artworkId) &&
+                    (existing().moderationStatus == 'approved' || existing().creatorId == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+                     (resource.data.moderationStatus == 'approved' || resource.data.creatorId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(artworkId) &&
+                       incoming().creatorId == request.auth.uid &&
+                       incoming().moderationStatus == 'approved' &&
+                       incoming().likeCount == 0 &&
+                       incoming().saveCount == 0 &&
+                       incoming().reportCount == 0 &&
+                       incoming().keys().hasAll(['creatorId', 'creatorUsername', 'title', 'description', 'category', 'imageUrl', 'hasInlineMedia', 'aspectRatio', 'moderationStatus', 'likeCount', 'saveCount', 'reportCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['creatorId', 'creatorUsername', 'creatorAvatarUrl', 'title', 'description', 'category', 'imageUrl', 'videoUrl', 'mediaType', 'durationSec', 'hasInlineMedia', 'thumbnailBase64', 'extraThumbnailsBase64', 'photoCount', 'externalLink', 'aspectRatio', 'madeWithAi', 'matureContent', 'hashtags', 'mediaHash', 'perceptualHash', 'moderationStatus', 'likeCount', 'saveCount', 'reportCount', 'createdAt', 'updatedAt']) &&
+                       (incoming().get('matureContent', false) == false || isAdultUser(request.auth.uid)) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidArtwork(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(artworkId) &&
+                       isValidArtwork(incoming()) &&
+                       incoming().creatorId == existing().creatorId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Owner edits artwork details (18+ marking requires verified 18+ birthYear)
+                         (existing().creatorId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'externalLink', 'madeWithAi', 'matureContent', 'hashtags', 'creatorUsername', 'creatorAvatarUrl', 'updatedAt']) &&
+                          (incoming().get('matureContent', false) == false || existing().get('matureContent', false) == true || isAdultUser(request.auth.uid))) ||
+                         // Community like counter (+1 / -1)
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['likeCount', 'updatedAt']) &&
+                          (incoming().likeCount == existing().likeCount + 1 || incoming().likeCount == existing().likeCount - 1)) ||
+                         // Community save counter (+1 / -1)
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['saveCount', 'updatedAt']) &&
+                          (incoming().saveCount == existing().saveCount + 1 || incoming().saveCount == existing().saveCount - 1)) ||
+                         // Community report counter (+1, auto-flags at >= 3 reports)
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['reportCount', 'moderationStatus', 'updatedAt']) &&
+                          incoming().reportCount == existing().reportCount + 1 &&
+                          (incoming().moderationStatus == existing().moderationStatus ||
+                           (incoming().reportCount >= 3 && incoming().moderationStatus == 'flagged')))
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(artworkId) &&
+                       existing().creatorId == request.auth.uid;
+
+      // 2a. Additional HD photos for multi-photo carousel posts
+      match /photos/{photoIndex} {
+        allow get, list: if isSignedIn() && isValidId(artworkId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(artworkId) &&
+                         photoIndex in ['1', '2', '3', '4', '5'] &&
+                         incoming().creatorId == request.auth.uid &&
+                         incoming().keys().hasAll(['creatorId', 'mimeType', 'imageBase64', 'widthPx', 'heightPx', 'createdAt']) &&
+                         incoming().keys().hasOnly(['creatorId', 'mimeType', 'imageBase64', 'widthPx', 'heightPx', 'createdAt']) &&
+                         isValidArtworkMedia(incoming());
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() &&
+                         isValidId(artworkId) &&
+                         existing().creatorId == request.auth.uid;
+      }
+    }
+
+    // 3. Separated high-res artwork media storage (JPEG compressed)
+    match /artwork_media/{artworkId} {
+      allow get: if isSignedIn() && isValidId(artworkId);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(artworkId) &&
+                       incoming().creatorId == request.auth.uid &&
+                       incoming().keys().hasAll(['creatorId', 'mimeType', 'imageBase64', 'widthPx', 'heightPx', 'createdAt']) &&
+                       incoming().keys().hasOnly(['creatorId', 'mimeType', 'imageBase64', 'widthPx', 'heightPx', 'createdAt']) &&
+                       isValidArtworkMedia(incoming());
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() &&
+                       isValidId(artworkId) &&
+                       existing().creatorId == request.auth.uid;
+    }
+
+    // 4. Content & copyright reports (immutable audit trail)
+    match /reports/{reportId} {
+      allow get: if isSignedIn() &&
+                    isValidId(reportId) &&
+                    existing().reporterId == request.auth.uid;
+
+      allow list: if isSignedIn() &&
+                     resource.data.reporterId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       incoming().reporterId == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       incoming().keys().hasAll(['reporterId', 'artworkId', 'artworkTitle', 'creatorId', 'reason', 'details', 'status', 'createdAt']) &&
+                       incoming().keys().hasOnly(['reporterId', 'artworkId', 'artworkTitle', 'creatorId', 'reason', 'details', 'status', 'createdAt']) &&
+                       isValidReport(incoming());
+
+      allow update, delete: if false;
+    }
+
+    // 5. Community comments on artworks
+    match /comments/{commentId} {
+      allow get: if isSignedIn() &&
+                    isValidId(commentId) &&
+                    (existing().moderationStatus == 'approved' || existing().authorId == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+                     (resource.data.moderationStatus == 'approved' || resource.data.authorId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(commentId) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().moderationStatus == 'approved' &&
+                       incoming().keys().hasAll(['artworkId', 'authorId', 'authorUsername', 'text', 'moderationStatus', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['artworkId', 'authorId', 'authorUsername', 'authorAvatarUrl', 'text', 'moderationStatus', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidComment(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(commentId) &&
+                       isValidComment(incoming()) &&
+                       existing().authorId == request.auth.uid &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().artworkId == existing().artworkId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['text', 'authorUsername', 'authorAvatarUrl', 'updatedAt']);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(commentId) &&
+                       existing().authorId == request.auth.uid;
+    }
+
+    // 6. Weekly creator leaderboard entries (1 per user per week, reset every Monday UTC)
+    match /leaderboard_entries/{entryId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       isValidId(entryId) &&
+                       incoming().userId == request.auth.uid &&
+                       entryId == incoming().weekId + '_' + request.auth.uid &&
+                       incoming().likeCount == 0 &&
+                       incoming().keys().hasAll(['weekId', 'userId', 'username', 'tagline', 'likeCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['weekId', 'userId', 'username', 'avatarUrl', 'tagline', 'likeCount', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidLeaderboardEntry(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(entryId) &&
+                       isValidLeaderboardEntry(incoming()) &&
+                       incoming().weekId == existing().weekId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Participant updates their own profile details / tagline
+                         (existing().userId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'avatarUrl', 'tagline', 'updatedAt'])) ||
+                         // Another user casts/removes a leaderboard like (+1 / -1), no self-votes
+                         (existing().userId != request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['likeCount', 'updatedAt']) &&
+                          (incoming().likeCount == existing().likeCount + 1 || incoming().likeCount == existing().likeCount - 1))
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(entryId) &&
+                       existing().userId == request.auth.uid;
+    }
+
+    // 7. Strictly minimal public creator profile (name, avatar, Traker/Traking counts ONLY)
+    match /public_profiles/{userId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == userId &&
+                       incoming().trakerCount == 0 &&
+                       incoming().trakingCount == 0 &&
+                       incoming().keys().hasAll(['userId', 'username', 'trakerCount', 'trakingCount', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'username', 'avatarUrl', 'profileLinks', 'trakerCount', 'trakingCount', 'updatedAt']) &&
+                       isValidPublicProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidPublicProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       (
+                         // Owner edits display name / avatar / links
+                         (existing().userId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'avatarUrl', 'profileLinks', 'updatedAt'])) ||
+                         // Owner updates own Traking count (+1 / -1)
+                         (existing().userId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['trakingCount', 'updatedAt']) &&
+                          (incoming().trakingCount == existing().trakingCount + 1 || incoming().trakingCount == existing().trakingCount - 1)) ||
+                         // Another user Traks/Untraks this creator (adjusts trakerCount by +1 / -1 only)
+                         (existing().userId != request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['trakerCount', 'updatedAt']) &&
+                          (incoming().trakerCount == existing().trakerCount + 1 || incoming().trakerCount == existing().trakerCount - 1))
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 7a. Users who are Traking this creator (public to signed-in users, managed only by follower)
+      match /trakers/{followerUserId} {
+        allow get, list: if isSignedIn();
+
+        allow create: if isOwner(followerUserId) &&
+                         isValidId(userId) &&
+                         isValidId(followerUserId) &&
+                         followerUserId != userId &&
+                         incoming().keys().hasAll(['targetUserId', 'followerUserId', 'followerUsername', 'createdAt']) &&
+                         incoming().keys().hasOnly(['targetUserId', 'followerUserId', 'followerUsername', 'followerAvatarUrl', 'createdAt']) &&
+                         isValidTrakerEdge(incoming(), userId, followerUserId);
+
+        allow update: if isOwner(followerUserId) &&
+                         isValidId(userId) &&
+                         isValidId(followerUserId) &&
+                         isValidTrakerEdge(incoming(), userId, followerUserId) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['followerUsername', 'followerAvatarUrl']);
+
+        allow delete: if isOwner(followerUserId) &&
+                         isValidId(userId) &&
+                         isValidId(followerUserId);
+      }
+    }
+
+    // 8. Permanently banned Google accounts (hashed email IDs only — immutable & non-enumerable)
+    match /banned_accounts/{emailHash} {
+      allow get: if isSignedIn() && isValidId(emailHash);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(emailHash) &&
+                       incoming().keys().hasAll(['uid', 'reason', 'bannedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'reason', 'bannedAt']) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().reason is string &&
+                       incoming().reason.size() >= 1 &&
+                       incoming().reason.size() <= 160 &&
+                       isValidTimestamp(incoming().bannedAt);
+
+      allow update, delete: if false;
+    }
+  }
+}

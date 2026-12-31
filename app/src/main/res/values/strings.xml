@@ -1,0 +1,37 @@
+<resources>
+    <string name="app_name">Artspace</string>
+    <string name="tagline">A free gallery for creative souls</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_explore">Explore</string>
+    <string name="nav_upload">Create</string>
+    <string name="nav_saved">Saved</string>
+    <string name="nav_profile">Profile</string>
+    <string name="search_hint">Search art, styles, or creators</string>
+    <string name="sign_in_google">Continue with Google</string>
+    <string name="auth_subtitle">Share, discover, collect, and download artwork in a calm, completely free creative community.</string>
+    <string name="free_community_badge">100% Free · No Subscriptions</string>
+    <string name="publish_artwork">Publish Artwork</string>
+    <string name="pick_from_gallery">Choose from Gallery</string>
+    <string name="action_like">Like</string>
+    <string name="action_save">Save</string>
+    <string name="action_saved">Saved</string>
+    <string name="action_download">Download</string>
+    <string name="action_share">Share</string>
+    <string name="action_report">Report</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_edit">Edit</string>
+    <string name="settings_safety">Settings &amp; Safety</string>
+    <string name="community_guidelines">Community Guidelines</string>
+    <string name="copyright_notice">Copyright &amp; Attribution</string>
+    <string name="blocked_users">Blocked Users</string>
+    <string name="privacy_settings">Privacy Settings</string>
+    <string name="delete_account">Delete Account</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="refreshing_feed">Refreshing today\'s artwork…</string>
+    <string name="uploaded_today_single">1 new upload today</string>
+    <string name="uploaded_today_plural">%1$d new uploads today</string>
+    <string name="pull_to_refresh_hint">Pull down to refresh</string>
+    <string name="notification_channel_name">Artspace Reminders</string>
+    <string name="notification_channel_desc">Periodic reminders to explore fresh artworks and share your creations.</string>
+    <string name="notifications_section">Notifications</string>
+</resources>
