@@ -12,7 +12,7 @@ window.ARTSPACE_CONFIG = {
 
   // Paste your direct published download links below (leave "" until published):
   downloads: {
-    androidApkUrl: "https://github.com/anikkarmakar345-ctrl/Artspeace-/releases/latest/download/Artspace.apk",
+    androidApkUrl: "https://github.com/anikkarmakar345-ctrl/Artspeace-/releases/latest/download/artspeace.apk",
     googlePlayUrl: "",       // e.g. "https://play.google.com/store/apps/details?id=com.aistudio.artspace.kvnqwr"
     otherPlatformUrl: ""     // e.g. F-Droid, Galaxy Store, AppGallery, iOS TestFlight, etc.
   },
