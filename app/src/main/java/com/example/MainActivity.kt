@@ -133,6 +133,7 @@ import com.example.ui.theme.LocalSymbolRed
 import com.example.ui.theme.resolveIsDarkTheme
 import com.example.viewmodel.ArtspaceViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -263,7 +264,13 @@ private fun ArtspaceAppRoot(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val auth = Firebase.auth
+    val auth: FirebaseAuth? = remember(context) {
+        try {
+            if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth else null
+        } catch (_: Exception) {
+            null
+        }
+    }
     val guestStore = remember(context) { GuestLocalStore(context) }
     val viewHistoryStore = remember(context) { ViewHistoryStore(context.applicationContext) }
     val searchHistoryStore = remember(context) { SearchHistoryStore(context.applicationContext) }
@@ -272,7 +279,7 @@ private fun ArtspaceAppRoot(
         com.example.model.ShowcaseCatalog.ensureLoaded(context.applicationContext)
     }
 
-    var currentUser by remember { mutableStateOf(auth.currentUser) }
+    var currentUser by remember { mutableStateOf(auth?.currentUser) }
     var deletedReasonBanner by remember { mutableStateOf<String?>(null) }
     val isGuestActive by guestStore.isGuestActive.collectAsStateWithLifecycle()
 
@@ -302,14 +309,15 @@ private fun ArtspaceAppRoot(
     }
 
     DisposableEffect(auth) {
-        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-            currentUser = firebaseAuth.currentUser
-            if (firebaseAuth.currentUser != null) {
+        val firebaseAuth = auth ?: return@DisposableEffect onDispose {}
+        val listener = FirebaseAuth.AuthStateListener { state ->
+            currentUser = state.currentUser
+            if (state.currentUser != null) {
                 guestStore.endGuestSession()
             }
         }
-        auth.addAuthStateListener(listener)
-        onDispose { auth.removeAuthStateListener(listener) }
+        firebaseAuth.addAuthStateListener(listener)
+        onDispose { firebaseAuth.removeAuthStateListener(listener) }
     }
 
     val startGoogleSignIn: () -> Unit = {
@@ -320,7 +328,7 @@ private fun ArtspaceAppRoot(
             onAuthSuccess = {
                 AppSoundManager.playAccept()
                 guestStore.endGuestSession()
-                currentUser = auth.currentUser
+                currentUser = auth?.currentUser
             },
             onAuthError = { message ->
                 AppSoundManager.playDenied()
@@ -427,7 +435,7 @@ private fun ArtspaceAppRoot(
                 onAuthSuccess = {
                     deletedReasonBanner = null
                     guestStore.endGuestSession()
-                    currentUser = auth.currentUser
+                    currentUser = auth?.currentUser
                 },
                 onContinueAsGuest = {
                     deletedReasonBanner = null
