@@ -142,9 +142,35 @@
     }
   }
 
-  // Install modal wired to config.js
+  // Install modal wired to config.js + live GitHub latest release APK lookup
+  let resolvedLatestApkUrl = "";
+  let latestApkFetchStarted = false;
+
+  function fetchLatestReleaseApkUrl() {
+    if (latestApkFetchStarted) return;
+    latestApkFetchStarted = true;
+    fetch("https://api.github.com/repos/anikkarmakar345-ctrl/Artspeace-/releases/latest", {
+      headers: { Accept: "application/vnd.github+json" }
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((release) => {
+        if (!release || !Array.isArray(release.assets)) return;
+        const apk = release.assets.find(
+          (a) => typeof a.name === "string" && a.name.toLowerCase().endsWith(".apk")
+        );
+        const url = apk && safeUrl(apk.browser_download_url);
+        if (url && url !== resolvedLatestApkUrl) {
+          resolvedLatestApkUrl = url;
+          renderInstallOptions();
+        }
+      })
+      .catch(() => {});
+  }
+
   function renderInstallOptions() {
+    fetchLatestReleaseApkUrl();
     const dl = CFG.downloads || {};
+    const apkUrl = resolvedLatestApkUrl || safeUrl(dl.androidApkUrl);
     const options = [
       {
         title: "Google Play Store",
@@ -155,8 +181,8 @@
       {
         title: "Direct Android APK",
         subtitle: "Install directly from Artspace releases",
-        url: safeUrl(dl.androidApkUrl),
-        tag: dl.androidApkUrl ? "Download APK" : "Coming soon"
+        url: apkUrl,
+        tag: apkUrl ? "Download APK" : "Coming soon"
       },
       {
         title: "Other Platforms",
