@@ -98,12 +98,14 @@ import com.example.data.AppThemeMode
 import com.example.data.ArtspaceRepository
 import com.example.data.GuestLocalStore
 import com.example.data.MatureEnforcement
+import com.example.data.OnboardingPreferences
 import com.example.data.SearchHistoryStore
 import com.example.data.ShareLinkHelper
 import com.example.data.ThemePreferences
 import com.example.data.ViewHistoryStore
 import com.example.data.onGoogleSignInClicked
 import com.example.data.signOutUser
+import com.example.model.ArtworkItem
 import com.example.model.RelatedArtworkFinder
 import com.example.model.UiState
 import com.example.model.WeeklyPeriodUtil
@@ -113,7 +115,9 @@ import com.example.ui.components.CreatorAvatarCircle
 import com.example.ui.components.FloatingGlassNavBar
 import com.example.ui.components.FloatingNavItem
 import com.example.ui.components.MatureWarningDialog
+import com.example.ui.components.ReportArtworkDialog
 import com.example.ui.components.SoftPinkHomeAccent
+import com.example.ui.components.WelcomeAssistantDialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -226,6 +230,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.hasExtra("FIREBASE_APPCHECK_DEBUG_TOKEN")) {
+            com.example.data.configureAppCheck(this, intent)
+        }
         ShareLinkHelper.parseArtworkId(intent)?.let { artworkId ->
             pendingDeepLinkArtworkId.value = artworkId
         }
@@ -472,7 +479,8 @@ private fun ArtspaceShell(
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showChrome = currentRoute in BottomTab.entries.map { it.route }
+    val showChrome = currentRoute in BottomTab.entries.map { it.route } &&
+        currentRoute != ArtspaceRoutes.UPLOAD
 
     val feedState by viewModel.galleryFeed.collectAsStateWithLifecycle()
     val userProfileState by viewModel.userProfile.collectAsStateWithLifecycle()
@@ -489,6 +497,7 @@ private fun ArtspaceShell(
     val trendingHashtagCategories by viewModel.trendingHashtagCategories.collectAsStateWithLifecycle()
     val isUploading by viewModel.isUploading.collectAsStateWithLifecycle()
     val isScanningContent by viewModel.isScanningContent.collectAsStateWithLifecycle()
+    val uploadError by viewModel.uploadError.collectAsStateWithLifecycle()
     val isBusy by viewModel.isActionBusy.collectAsStateWithLifecycle()
     val fullMediaCache by viewModel.fullMediaCache.collectAsStateWithLifecycle()
     val extraPhotosCache by viewModel.extraPhotosCache.collectAsStateWithLifecycle()
@@ -501,6 +510,17 @@ private fun ArtspaceShell(
     val myTrakingIds by viewModel.myTrakingIds.collectAsStateWithLifecycle()
     val isCheckingGoogleAge by viewModel.isCheckingGoogleAge.collectAsStateWithLifecycle()
     val googleAgeCheckMessage by viewModel.googleAgeCheckMessage.collectAsStateWithLifecycle()
+    val isNewAccountCreated by viewModel.isNewAccountCreated.collectAsStateWithLifecycle()
+
+    var showWelcomeAssistant by remember(viewModel.currentUserId) { mutableStateOf(false) }
+
+    LaunchedEffect(viewModel.currentUserId, viewModel.isGuestMode, isNewAccountCreated) {
+        val userId = viewModel.currentUserId
+        if (OnboardingPreferences.hasSeenWelcomeAssistant(context, userId)) return@LaunchedEffect
+        if (viewModel.isGuestMode || isNewAccountCreated == true) {
+            showWelcomeAssistant = true
+        }
+    }
 
     val googleAgeConsentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -618,6 +638,8 @@ private fun ArtspaceShell(
         }
     }
 
+    var pendingReportArtwork by remember { mutableStateOf<ArtworkItem?>(null) }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -629,7 +651,10 @@ private fun ArtspaceShell(
         val activeUserProfile = (userProfileState as? UiState.Success)?.data
         val navAvatarUrl = activeUserProfile?.avatarUrl.orEmpty()
         val navAvatarUsername = activeUserProfile?.username?.takeIf { it.isNotBlank() } ?: "Artist"
-        val floatingNavItems = remember(navAvatarUrl, navAvatarUsername) {
+        val symbolRed = LocalSymbolRed.current
+        val floatingNavItems = remember(navAvatarUrl, navAvatarUsername, isDarkTheme, symbolRed) {
+            val homeActiveTint = if (isDarkTheme) SoftPinkHomeAccent else symbolRed
+            val tabActiveTint = if (isDarkTheme) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color(0xFF111111)
             BottomTab.entries.map { tab ->
                 FloatingNavItem(
                     route = tab.route,
@@ -637,7 +662,7 @@ private fun ArtspaceShell(
                     testTag = "nav_${tab.name.lowercase()}",
                     selectedIcon = tab.selectedIcon,
                     unselectedIcon = tab.unselectedIcon,
-                    activeTint = if (tab == BottomTab.HOME) SoftPinkHomeAccent else androidx.compose.ui.graphics.Color.White,
+                    activeTint = if (tab == BottomTab.HOME) homeActiveTint else tabActiveTint,
                     showAvatar = tab == BottomTab.PROFILE,
                     avatarUrl = navAvatarUrl,
                     avatarUsername = navAvatarUsername
@@ -748,7 +773,11 @@ private fun ArtspaceShell(
                                 },
                                 isRefreshing = isRefreshing,
                                 refreshVersion = refreshVersion,
-                                onRefresh = { viewModel.refreshHomeFeed() }
+                                onRefresh = { viewModel.refreshHomeFeed(silent = false) },
+                                onCategoryRefresh = { viewModel.refreshHomeFeed(silent = true) },
+                                onShareArtwork = { viewModel.shareArtwork(context, it) },
+                                onDownloadArtwork = { viewModel.downloadArtwork(context, it) },
+                                onReportArtwork = { pendingReportArtwork = it }
                             )
                         }
 
@@ -772,7 +801,10 @@ private fun ArtspaceShell(
                                     AppSoundManager.playClick()
                                     navController.navigate(ArtspaceRoutes.detail(it.id))
                                 },
-                                onToggleSave = { viewModel.toggleSave(it) }
+                                onToggleSave = { viewModel.toggleSave(it) },
+                                onShareArtwork = { viewModel.shareArtwork(context, it) },
+                                onDownloadArtwork = { viewModel.downloadArtwork(context, it) },
+                                onReportArtwork = { pendingReportArtwork = it }
                             )
                         }
 
@@ -781,8 +813,16 @@ private fun ArtspaceShell(
                             UploadScreen(
                                 isUploading = isUploading,
                                 isScanningContent = isScanningContent,
+                                uploadErrorMessage = uploadError,
+                                onClearUploadError = { viewModel.clearUploadError() },
                                 myArtworksState = userArtworksState,
                                 userProfile = profile,
+                                onBack = {
+                                    AppSoundManager.playCancel()
+                                    if (!navController.popBackStack()) {
+                                        navigateToTab(ArtspaceRoutes.HOME)
+                                    }
+                                },
                                 onRequestGoogleAgeCheck = launchGoogleAgeVerification,
                                 onPublish = { uri, extraUris, url, vidUrl, isVideo, title, desc, category, madeWithAi, matureContent, hashtags, externalLink, onReset ->
                                     viewModel.publishArtwork(
@@ -833,7 +873,10 @@ private fun ArtspaceShell(
                                 },
                                 onSetArtworkInCollection = { id, artworkId, include ->
                                     viewModel.setArtworkInCollection(id, artworkId, include)
-                                }
+                                },
+                                onShareArtwork = { viewModel.shareArtwork(context, it) },
+                                onDownloadArtwork = { viewModel.downloadArtwork(context, it) },
+                                onReportArtwork = { pendingReportArtwork = it }
                             )
                         }
 
@@ -936,7 +979,8 @@ private fun ArtspaceShell(
                                             madeWithAi = madeWithAi,
                                             matureContent = matureContent,
                                             hashtags = hashtags,
-                                            externalLink = externalLink
+                                            externalLink = externalLink,
+                                            context = context
                                         )
                                     },
                                     onDeleteArtwork = {
@@ -1038,7 +1082,10 @@ private fun ArtspaceShell(
                                     AppSoundManager.playClick()
                                     navController.navigate(ArtspaceRoutes.detail(art.id))
                                 },
-                                onToggleSave = { art -> viewModel.toggleSave(art) }
+                                onToggleSave = { art -> viewModel.toggleSave(art) },
+                                onShareArtwork = { art -> viewModel.shareArtwork(context, art) },
+                                onDownloadArtwork = { art -> viewModel.downloadArtwork(context, art) },
+                                onReportArtwork = { art -> pendingReportArtwork = art }
                             )
                         }
 
@@ -1240,6 +1287,10 @@ private fun ArtspaceShell(
                                     viewModel.unblockCreator(blocked.blockedUserId, blocked.blockedUsername)
                                 },
                                 onSignInWithGoogle = onRequestGoogleSignIn,
+                                onOpenWelcomeAssistant = {
+                                    AppSoundManager.playClick()
+                                    showWelcomeAssistant = true
+                                },
                                 onSignOut = {
                                     AppSoundManager.playCancel()
                                     if (viewModel.isGuestMode) {
@@ -1249,7 +1300,9 @@ private fun ArtspaceShell(
                                     }
                                 },
                                 onDeleteAccount = {
+                                    val deletedUserId = viewModel.currentUserId
                                     viewModel.deleteAccount {
+                                        OnboardingPreferences.clearWelcomeAssistantSeen(context, deletedUserId)
                                         if (viewModel.isGuestMode) {
                                             onExitGuest()
                                         } else {
@@ -1270,6 +1323,28 @@ private fun ArtspaceShell(
                     }
                 }
             }
+        }
+
+        pendingReportArtwork?.let { target ->
+            ReportArtworkDialog(
+                artworkTitle = target.title,
+                onDismiss = { pendingReportArtwork = null },
+                onSubmit = { reason, details ->
+                    viewModel.reportArtwork(target, reason, details)
+                    pendingReportArtwork = null
+                }
+            )
+        }
+
+        if (showWelcomeAssistant) {
+            WelcomeAssistantDialog(
+                displayName = activeUserProfile?.username.orEmpty(),
+                isGuestMode = viewModel.isGuestMode,
+                onDismiss = {
+                    OnboardingPreferences.markWelcomeAssistantSeen(context, viewModel.currentUserId)
+                    showWelcomeAssistant = false
+                }
+            )
         }
 
         copyrightWarning?.let { warning ->

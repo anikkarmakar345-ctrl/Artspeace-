@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -57,14 +59,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
-import com.example.R
 import com.example.data.AppSeasonPreference
 import com.example.model.ArtCategory
 import com.example.model.ArtworkItem
@@ -73,7 +74,6 @@ import com.example.model.HomeFeedOrdering
 import com.example.model.UiState
 import com.example.model.WeeklyPeriodUtil
 import com.example.ui.components.ArtworkMasonryCard
-import com.example.ui.components.ArtspacePulseDotsLoader
 import com.example.ui.components.CategoryChipRow
 import com.example.ui.components.EmptyGalleryState
 import com.example.ui.components.LoadingGalleryState
@@ -103,14 +103,20 @@ fun HomeScreen(
     isRefreshing: Boolean = false,
     refreshVersion: Int = 0,
     onRefresh: () -> Unit = {},
+    onCategoryRefresh: () -> Unit = onRefresh,
+    onShareArtwork: (ArtworkItem) -> Unit = {},
+    onDownloadArtwork: (ArtworkItem) -> Unit = {},
+    onReportArtwork: (ArtworkItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedCategory by remember { mutableStateOf<ArtCategory?>(null) }
     var selectedHashtag by remember { mutableStateOf<String?>(null) }
+    var categorySwitchTick by remember { mutableIntStateOf(0) }
     var showSeasonPicker by remember { mutableStateOf(false) }
     val activeSeason = remember(seasonPreference) { seasonPreference.resolveSeason() }
     val pullToRefreshState = rememberPullToRefreshState()
     val gridState = rememberLazyStaggeredGridState()
+    val pageAlpha = remember { Animatable(1f) }
     val todayStartMs = remember(refreshVersion) { HomeFeedOrdering.startOfTodayEpochMs() }
     val isScrolled by remember {
         derivedStateOf {
@@ -138,6 +144,14 @@ fun HomeScreen(
         }
     }
 
+    LaunchedEffect(selectedCategory, selectedHashtag, categorySwitchTick) {
+        if (categorySwitchTick > 0 || selectedCategory != null || selectedHashtag != null) {
+            gridState.scrollToItem(0)
+            pageAlpha.snapTo(0.25f)
+            pageAlpha.animateTo(1f, animationSpec = tween(durationMillis = 200))
+        }
+    }
+
     val resetLabel = remember { WeeklyPeriodUtil.resetCountdownLabel() }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -161,6 +175,11 @@ fun HomeScreen(
                 .fillMaxSize()
                 .testTag("home_pull_to_refresh")
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = pageAlpha.value }
+            ) {
             when (feedState) {
                 is UiState.Loading -> Box(
                     modifier = Modifier
@@ -210,13 +229,13 @@ fun HomeScreen(
                             state = gridState,
                             columns = StaggeredGridCells.Adaptive(minSize = 160.dp),
                             contentPadding = PaddingValues(
-                                start = 10.dp,
-                                end = 10.dp,
-                                top = 114.dp,
+                                start = 4.dp,
+                                end = 4.dp,
+                                top = 112.dp,
                                 bottom = 92.dp
                             ),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalItemSpacing = 14.dp,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalItemSpacing = 1.dp,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("home_masonry_grid")
@@ -249,6 +268,8 @@ fun HomeScreen(
                                                                 com.example.audio.AppSoundManager.playClick()
                                                                 selectedHashtag = if (isSelected) null else cat.tag
                                                                 if (!isSelected) selectedCategory = null
+                                                                categorySwitchTick++
+                                                                onCategoryRefresh()
                                                             }
                                                             .padding(horizontal = 11.dp, vertical = 7.dp)
                                                             .testTag("home_trending_category_${cat.tag}"),
@@ -266,7 +287,12 @@ fun HomeScreen(
                                                             style = MaterialTheme.typography.labelSmall.copy(
                                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                                             ),
-                                                            color = if (isSelected) SoftPinkHomeAccent else Color.White.copy(alpha = 0.92f),
+                                                            color = when {
+                                                                isSelected && isDarkTheme -> SoftPinkHomeAccent
+                                                                isSelected -> LocalSymbolRed.current
+                                                                isDarkTheme -> Color.White.copy(alpha = 0.92f)
+                                                                else -> Color(0xFF1C1C1C)
+                                                            },
                                                             maxLines = 1
                                                         )
                                                     }
@@ -303,14 +329,14 @@ fun HomeScreen(
                                                 Text(
                                                     text = "Leaderboard · Resets in $resetLabel",
                                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = Color.White,
+                                                    color = if (isDarkTheme) Color.White else Color(0xFF1C1C1C),
                                                     maxLines = 1,
                                                     modifier = Modifier.weight(1f)
                                                 )
                                                 Icon(
                                                     imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                                                     contentDescription = "Open leaderboard",
-                                                    tint = Color.White.copy(alpha = 0.78f),
+                                                    tint = if (isDarkTheme) Color.White.copy(alpha = 0.78f) else Color(0xFF4E4E4B),
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                             }
@@ -337,7 +363,7 @@ fun HomeScreen(
                                                     Text(
                                                         text = "$todayCount today",
                                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                        color = Color.White
+                                                        color = if (isDarkTheme) Color.White else Color(0xFF1C1C1C)
                                                     )
                                                 }
                                             }
@@ -354,7 +380,10 @@ fun HomeScreen(
                                     transparentControls = true,
                                     photoCycleTick = autoCycleTick,
                                     onClick = { onArtworkClick(artwork) },
-                                    onToggleSave = { onToggleSave(artwork) }
+                                    onToggleSave = { onToggleSave(artwork) },
+                                    onShare = { onShareArtwork(artwork) },
+                                    onDownload = { onDownloadArtwork(artwork) },
+                                    onReport = { onReportArtwork(artwork) }
                                 )
                             }
                             item(span = StaggeredGridItemSpan.FullLine) {
@@ -372,6 +401,7 @@ fun HomeScreen(
                         }
                     }
                 }
+            }
             }
         }
 
@@ -430,10 +460,11 @@ fun HomeScreen(
                         onClick = onToggleMusic,
                         colors = IconButtonDefaults.iconButtonColors(
                             containerColor = Color.Transparent,
-                            contentColor = if (musicEnabled) {
-                                if (isScrolled) SoftPinkHomeAccent else Color.White
-                            } else {
-                                Color.White.copy(alpha = 0.55f)
+                            contentColor = when {
+                                musicEnabled && isDarkTheme -> if (isScrolled) SoftPinkHomeAccent else Color.White
+                                musicEnabled -> if (isScrolled) LocalSymbolRed.current else Color(0xFF1C1C1C)
+                                isDarkTheme -> Color.White.copy(alpha = 0.55f)
+                                else -> Color(0xFF1C1C1C).copy(alpha = 0.45f)
                             }
                         ),
                         modifier = Modifier.testTag("home_music_toggle")
@@ -451,7 +482,7 @@ fun HomeScreen(
                         onClick = onOpenLeaderboard,
                         colors = IconButtonDefaults.iconButtonColors(
                             containerColor = Color.Transparent,
-                            contentColor = if (isScrolled) SoftPinkHomeAccent else LocalSymbolRed.current
+                            contentColor = if (isDarkTheme && isScrolled) SoftPinkHomeAccent else LocalSymbolRed.current
                         ),
                         modifier = Modifier.testTag("home_leaderboard_button")
                     ) {
@@ -467,7 +498,7 @@ fun HomeScreen(
                         },
                         colors = IconButtonDefaults.iconButtonColors(
                             containerColor = Color.Transparent,
-                            contentColor = Color.White
+                            contentColor = if (isDarkTheme) Color.White else Color(0xFF1C1C1C)
                         ),
                         modifier = Modifier.testTag("home_search_toggle")
                     ) {
@@ -486,44 +517,16 @@ fun HomeScreen(
             ) {
                 CategoryChipRow(
                     selectedCategory = selectedCategory,
-                    onSelectCategory = {
-                        selectedCategory = it
-                        if (it != null) selectedHashtag = null
+                    onSelectCategory = { nextCategory ->
+                        selectedCategory = nextCategory
+                        if (nextCategory != null) selectedHashtag = null
+                        categorySwitchTick++
+                        onCategoryRefresh()
                     },
                     includeAll = true,
                     transparentStyle = true,
                     modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
                 )
-            }
-
-            AnimatedVisibility(visible = isRefreshing) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .artspaceVibrantGlassPill(shape = CircleShape, selected = false, shadowElevation = 8.dp)
-                        .testTag("home_refreshing_banner")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        ArtspacePulseDotsLoader(
-                            color = SoftPinkHomeAccent,
-                            dotSize = 5.dp,
-                            spacing = 4.dp
-                        )
-                        Spacer(Modifier.size(10.dp))
-                        Text(
-                            text = stringResource(R.string.refreshing_feed),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                            color = Color.White
-                        )
-                    }
-                }
             }
         }
     }

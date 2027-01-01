@@ -156,7 +156,17 @@ class ArtspaceViewModel(
     private val _isScanningContent = MutableStateFlow(false)
     val isScanningContent: StateFlow<Boolean> = _isScanningContent.asStateFlow()
 
+    private val _uploadError = MutableStateFlow<String?>(null)
+    val uploadError: StateFlow<String?> = _uploadError.asStateFlow()
+
+    private val _isNewAccountCreated = MutableStateFlow<Boolean?>(null)
+    val isNewAccountCreated: StateFlow<Boolean?> = _isNewAccountCreated.asStateFlow()
+
     private var autoGoogleAgeCheckAttempted = false
+
+    fun clearUploadError() {
+        _uploadError.value = null
+    }
 
     fun dismissCopyrightWarning() {
         _copyrightWarning.value = null
@@ -174,7 +184,10 @@ class ArtspaceViewModel(
                 repository.ensureUserProfile(
                     defaultDisplayName = authDisplayName ?: authEmail?.substringBefore("@"),
                     defaultAvatarUrl = authPhotoUrl
-                ).onFailure { error ->
+                ).onSuccess { isNewAccount ->
+                    _isNewAccountCreated.value = isNewAccount
+                }.onFailure { error ->
+                    _isNewAccountCreated.value = false
                     Log.w(TAG, "Profile bootstrap failed", error)
                 }
             }
@@ -451,14 +464,30 @@ class ArtspaceViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
-    fun refreshHomeFeed() {
-        if (_isRefreshing.value) return
+    fun refreshHomeFeed(silent: Boolean = false) {
+        if (!silent && _isRefreshing.value) return
         viewModelScope.launch {
+            if (silent) {
+                _showcaseShuffleSeed.value = System.nanoTime()
+                _refreshVersion.value = _refreshVersion.value + 1
+                if (guestStore != null) {
+                    guestStore.reloadArtworksFromDisk()
+                    _manuallyFetchedArtworks.value = guestStore.artworks.value
+                } else if (repository != null) {
+                    repository.fetchApprovedArtworksOnce()
+                        .onSuccess { list ->
+                            _manuallyFetchedArtworks.value = list.map { it.toUiItem() }
+                        }
+                        .onFailure { error ->
+                            if (error is CancellationException) throw error
+                            Log.w(TAG, "Category refresh failed", error)
+                        }
+                }
+                return@launch
+            }
+
             _isRefreshing.value = true
-            _soundEvents.emit(AppSound.CLICK)
             val startedAt = System.currentTimeMillis()
-            val todayStartMs = HomeFeedOrdering.startOfTodayEpochMs(startedAt)
-            var refreshFailed = false
 
             if (guestStore != null) {
                 guestStore.reloadArtworksFromDisk()
@@ -470,13 +499,12 @@ class ArtspaceViewModel(
                     }
                     .onFailure { error ->
                         if (error is CancellationException) throw error
-                        refreshFailed = true
                         Log.w(TAG, "Home feed refresh failed", error)
                     }
             }
 
             val elapsed = System.currentTimeMillis() - startedAt
-            val minSpinnerDurationMs = 650L
+            val minSpinnerDurationMs = 500L
             if (elapsed < minSpinnerDurationMs) {
                 delay(minSpinnerDurationMs - elapsed)
             }
@@ -484,28 +512,6 @@ class ArtspaceViewModel(
             _showcaseShuffleSeed.value = System.nanoTime()
             _refreshVersion.value = _refreshVersion.value + 1
             _isRefreshing.value = false
-
-            val activeCommunityItems = (
-                _manuallyFetchedArtworks.value
-                    ?: (approvedArtworksStream.value as? UiState.Success)?.data.orEmpty()
-                ).filterNot { item -> blockedUsers.value.any { it.blockedUserId == item.creatorId } }
-
-            val todayCount = HomeFeedOrdering.countUploadedToday(activeCommunityItems, todayStartMs)
-
-            when {
-                refreshFailed -> emitFeedback(
-                    "Couldn't reach server · Showing saved gallery",
-                    AppSound.DENIED
-                )
-                viewCountsFlow.value.isNotEmpty() -> emitFeedback(
-                    "Refreshed · Randomly mixed with your most-viewed posts",
-                    AppSound.ACCEPT
-                )
-                else -> emitFeedback(
-                    "Refreshed · Randomly shuffled all posts",
-                    AppSound.ACCEPT
-                )
-            }
         }
     }
 
@@ -611,12 +617,15 @@ class ArtspaceViewModel(
         if (_isUploading.value) return
         viewModelScope.launch {
             _isUploading.value = true
+            _uploadError.value = null
             try {
                 val activeProfile = (userProfile.value as? UiState.Success)?.data
                 val canPostMature = AgeSafetyPolicy.canUploadMature(activeProfile)
                 val normalizedLink = LinkSafetyHelper.normalizeExternalUrlOrNull(externalLink)
                 if (normalizedLink == null) {
-                    emitFeedback("Please enter a valid https:// website link.", AppSound.DENIED)
+                    val msg = "Please enter a valid https:// website link."
+                    _uploadError.value = msg
+                    emitFeedback(msg, AppSound.DENIED)
                     return@launch
                 }
                 if (matureContent && !canPostMature) {
@@ -625,14 +634,14 @@ class ArtspaceViewModel(
                     } else {
                         "Please verify you are 18+ in Settings before uploading mature content."
                     }
+                    _uploadError.value = message
                     emitFeedback(message, AppSound.DENIED)
                     return@launch
                 }
                 if (!canPostMature && AgeSafetyPolicy.hasMatureKeywords(title, description, hashtags)) {
-                    emitFeedback(
-                        "18+ mature terms are restricted unless your account is verified 18+.",
-                        AppSound.DENIED
-                    )
+                    val msg = "18+ mature terms are restricted unless your account is verified 18+."
+                    _uploadError.value = msg
+                    emitFeedback(msg, AppSound.DENIED)
                     return@launch
                 }
                 val encodedMedia = if (selectedImageUri != null) {
@@ -642,11 +651,10 @@ class ArtspaceViewModel(
                         ImageMediaHelper.encodeUriForUpload(context, selectedImageUri)
                     }
                     if (encResult.isFailure) {
-                        emitFeedback(
-                            encResult.exceptionOrNull()?.message
-                                ?: if (isVideo) "Could not process selected video." else "Could not process selected image.",
-                            AppSound.DENIED
-                        )
+                        val msg = encResult.exceptionOrNull()?.message
+                            ?: if (isVideo) "Could not process selected video." else "Could not process selected image."
+                        _uploadError.value = msg
+                        emitFeedback(msg, AppSound.DENIED)
                         return@launch
                     }
                     encResult.getOrNull()
@@ -724,11 +732,14 @@ class ArtspaceViewModel(
                 _isScanningContent.value = true
                 val scanResult = try {
                     MatureContentDetector.analyzeSubmission(
+                        context = context,
                         title = title,
                         description = description,
                         categoryLabel = category.label,
                         hashtags = hashtags,
                         thumbnailBase64 = encodedMedia?.thumbnailBase64,
+                        extraThumbnailsBase64 = extraEncodedPhotos.map { it.thumbnailBase64 },
+                        imageUrl = if (isVideo) "" else imageUrl,
                         isVideo = isVideo
                     )
                 } finally {
@@ -739,6 +750,7 @@ class ArtspaceViewModel(
                     is MatureScanResult.Safe -> matureContent && canPostMature
                     is MatureScanResult.MatureDetected -> {
                         if (!matureContent) {
+                            _uploadError.value = "Blocked: 18+ content detected (${scanResult.reason}). Turn on 18+ Mature before uploading."
                             handleUnflaggedMatureViolation(
                                 reason = scanResult.reason,
                                 artworkTitle = title
@@ -751,17 +763,22 @@ class ArtspaceViewModel(
                             } else {
                                 "Blocked: 18+ content detected (${scanResult.reason}). Verify your age as 18+ with Google first."
                             }
+                            _uploadError.value = blockMsg
                             emitFeedback(blockMsg, AppSound.DENIED)
                             return@launch
                         }
                         true
                     }
                     is MatureScanResult.Error -> {
-                        emitFeedback(
-                            "Could not run automatic 18+ check: ${scanResult.message}",
-                            AppSound.DENIED
-                        )
-                        return@launch
+                        if (scanResult.isUnavailable && guestStore != null) {
+                            // Unconfigured Firebase build in device-local Guest Mode: allow local draft using keyword safety check above
+                            matureContent && canPostMature
+                        } else {
+                            val msg = "Could not run automatic 18+ check: ${scanResult.message}"
+                            _uploadError.value = msg
+                            emitFeedback(msg, AppSound.DENIED)
+                            return@launch
+                        }
                     }
                 }
 
@@ -824,7 +841,9 @@ class ArtspaceViewModel(
                         emitFeedback(msg, AppSound.ACCEPT)
                         onPublished(artworkId)
                     }.onFailure { error ->
-                        emitFeedback(friendlyErrorMessage(error, "Could not publish artwork."), AppSound.DENIED)
+                        val msg = friendlyErrorMessage(error, "Could not publish artwork.")
+                        _uploadError.value = msg
+                        emitFeedback(msg, AppSound.DENIED)
                     }
                 }
             } finally {
@@ -843,6 +862,7 @@ class ArtspaceViewModel(
         matureContent: Boolean = false,
         hashtags: List<String> = emptyList(),
         externalLink: String = "",
+        context: Context? = null,
         onDone: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -867,11 +887,14 @@ class ArtspaceViewModel(
                 _isScanningContent.value = true
                 val scanResult = try {
                     MatureContentDetector.analyzeSubmission(
+                        context = context,
                         title = title,
                         description = description,
                         categoryLabel = category.label,
                         hashtags = hashtags,
                         thumbnailBase64 = existingItem?.thumbnailBase64?.takeIf { it.isNotBlank() },
+                        extraThumbnailsBase64 = existingItem?.extraThumbnailsBase64.orEmpty(),
+                        imageUrl = if (existingItem?.isVideo == true) "" else existingItem?.imageUrl.orEmpty(),
                         isVideo = existingItem?.isVideo == true
                     )
                 } finally {
@@ -898,11 +921,15 @@ class ArtspaceViewModel(
                         true
                     }
                     is MatureScanResult.Error -> {
-                        emitFeedback(
-                            "Could not run automatic 18+ check: ${scanResult.message}",
-                            AppSound.DENIED
-                        )
-                        return@launch
+                        if (scanResult.isUnavailable && guestStore != null) {
+                            matureContent && canPostMature
+                        } else {
+                            emitFeedback(
+                                "Could not run automatic 18+ check: ${scanResult.message}",
+                                AppSound.DENIED
+                            )
+                            return@launch
+                        }
                     }
                 }
 

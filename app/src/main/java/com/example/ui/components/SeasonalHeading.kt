@@ -163,20 +163,23 @@ fun SeasonalArtspaceHeading(
     modifier: Modifier = Modifier
 ) {
     val tokens = seasonTokens(season, isDark)
+    val symbolRed = LocalSymbolRed.current
     val accentAnimated by animateColorAsState(
-        targetValue = if (vibrantMode) lerp(tokens.accentColor, SoftPinkHomeAccent, 0.35f) else tokens.accentColor,
+        targetValue = if (vibrantMode) lerp(tokens.accentColor, if (isDark) SoftPinkHomeAccent else symbolRed, 0.35f) else tokens.accentColor,
         animationSpec = tween(durationMillis = GALLERY_TRANSITION_MS),
         label = "season_accent"
     )
     val badgeBgAnimated by animateColorAsState(
-        targetValue = if (vibrantMode) Color.White.copy(alpha = 0.22f) else tokens.badgeBg,
+        targetValue = if (vibrantMode) {
+            if (isDark) Color.White.copy(alpha = 0.22f) else Color(0x14111111)
+        } else tokens.badgeBg,
         animationSpec = tween(durationMillis = GALLERY_TRANSITION_MS),
         label = "season_badge_bg"
     )
-    val headingColors = if (vibrantMode) {
-        tokens.gradientColors.map { lerp(it, Color.White, 0.42f) } + SoftPinkHomeAccent
-    } else {
-        tokens.gradientColors
+    val headingColors = when {
+        vibrantMode && isDark -> tokens.gradientColors.map { lerp(it, Color.White, 0.42f) } + SoftPinkHomeAccent
+        vibrantMode -> tokens.gradientColors
+        else -> tokens.gradientColors
     }
 
     Column(
@@ -224,7 +227,7 @@ fun SeasonalArtspaceHeading(
                 Icon(
                     imageVector = tokens.icon,
                     contentDescription = "${season.displayName} theme",
-                    tint = if (vibrantMode) SoftPinkHomeAccent else LocalSymbolRed.current,
+                    tint = if (vibrantMode && isDark) SoftPinkHomeAccent else symbolRed,
                     modifier = Modifier.size(if (centered) 18.dp else 15.dp)
                 )
             }

@@ -1,11 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,20 +22,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Collections
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
@@ -49,18 +48,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
@@ -79,8 +85,14 @@ import com.example.data.LinkSafetyHelper
 import com.example.model.ArtCategory
 import com.example.model.ArtworkItem
 import com.example.model.formatVideoDuration
-import com.example.ui.theme.GALLERY_TRANSITION_MS
+import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalSymbolRed
+import com.example.ui.theme.SwitchOffBorderDark
+import com.example.ui.theme.SwitchOffBorderLight
+import com.example.ui.theme.SwitchOffThumbDark
+import com.example.ui.theme.SwitchOffThumbLight
+import com.example.ui.theme.SwitchOffTrackDark
+import com.example.ui.theme.SwitchOffTrackLight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -248,8 +260,8 @@ fun CreatorAvatarCircle(
 }
 
 /**
- * Pinterest-inspired rounded masonry artwork card with title, creator username,
- * and optional quick save or delete affordance (strict 48.dp touch target).
+ * Lean Pinterest-inspired masonry artwork card showing the image/video, optional compact status
+ * badges, and strictly the art title with a right-side three-dot menu under the post.
  */
 @Composable
 fun ArtworkMasonryCard(
@@ -257,35 +269,68 @@ fun ArtworkMasonryCard(
     isSaved: Boolean,
     onClick: () -> Unit,
     onToggleSave: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
+    onDownload: (() -> Unit)? = null,
+    onReport: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     showTodayBadge: Boolean = false,
-    transparentControls: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") transparentControls: Boolean = false,
     photoCycleTick: Int = 0,
+    fixedImageAspectRatio: Float? = null,
     modifier: Modifier = Modifier
 ) {
     val cycleSlidesCount = if (artwork.isMultiPhoto) 1 + artwork.extraThumbnailsBase64.size else 1
     val activeSlideIndex = if (cycleSlidesCount > 1) photoCycleTick % cycleSlidesCount else 0
+    val safeExternalUrl = remember(artwork.externalLink) {
+        LinkSafetyHelper.normalizeExternalUrlOrNull(artwork.externalLink).orEmpty()
+    }
+    val hasExternalLink = safeExternalUrl.isNotEmpty()
+    val externalDomain = remember(safeExternalUrl) {
+        if (hasExternalLink) LinkSafetyHelper.extractDisplayDomain(safeExternalUrl) else ""
+    }
+    var tappedLinkPopupOffset by remember(artwork.id, safeExternalUrl) {
+        mutableStateOf<Offset?>(null)
+    }
+    var showActionsPopup by remember(artwork.id) { mutableStateOf(false) }
+    val hasMenuActions = onToggleSave != null ||
+        onShare != null ||
+        onDownload != null ||
+        onReport != null ||
+        onDelete != null
 
+    Box(modifier = modifier.fillMaxWidth()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .testTag("artwork_card_${artwork.id}")
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .then(
+                if (hasExternalLink) {
+                    Modifier.pointerInput(artwork.id, safeExternalUrl) {
+                        detectTapGestures(
+                            onTap = { tapOffset ->
+                                com.example.audio.AppSoundManager.playClick()
+                                tappedLinkPopupOffset = tapOffset
+                            }
+                        )
+                    }
+                } else {
+                    Modifier.clickable(onClick = onClick)
+                }
+            )
     ) {
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
-            shadowElevation = 4.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+            shadowElevation = 1.dp,
+            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(12.dp))
             ) {
-                val cardAspect = artwork.aspectRatio.coerceIn(0.56f, 1.42f)
+                val cardAspect = fixedImageAspectRatio ?: artwork.aspectRatio.coerceIn(0.56f, 1.42f)
                 if (cycleSlidesCount > 1) {
                     Crossfade(
                         targetState = activeSlideIndex,
@@ -414,80 +459,7 @@ fun ArtworkMasonryCard(
                     }
                 }
 
-                // Subtle top-right quick action (save or delete)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(2.dp)
-                ) {
-                    if (onDelete != null) {
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier.testTag("delete_artwork_${artwork.id}")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.62f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = "Delete ${artwork.title}",
-                                    tint = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    } else if (onToggleSave != null) {
-                        val symbolRed = LocalSymbolRed.current
-                        val saveBg by animateColorAsState(
-                            targetValue = when {
-                                transparentControls && isSaved -> Color.Black.copy(alpha = 0.28f)
-                                transparentControls -> Color.Black.copy(alpha = 0.16f)
-                                isSaved -> MaterialTheme.colorScheme.surfaceContainerLowest
-                                else -> MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.90f)
-                            },
-                            animationSpec = tween(durationMillis = GALLERY_TRANSITION_MS),
-                            label = "masonry_save_bg"
-                        )
-                        val saveTint by animateColorAsState(
-                            targetValue = when {
-                                isSaved -> symbolRed
-                                transparentControls -> Color.White
-                                else -> MaterialTheme.colorScheme.onSurface
-                            },
-                            animationSpec = tween(durationMillis = GALLERY_TRANSITION_MS),
-                            label = "masonry_save_tint"
-                        )
-                        IconButton(
-                            onClick = onToggleSave,
-                            modifier = Modifier.testTag("save_artwork_${artwork.id}")
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = saveBg,
-                                shadowElevation = if (transparentControls) 0.dp else 3.dp,
-                                border = BorderStroke(
-                                    0.85.dp,
-                                    if (transparentControls) Color.White.copy(alpha = 0.45f)
-                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                                ),
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                        contentDescription = if (isSaved) "Remove ${artwork.title} from saved" else "Save ${artwork.title}",
-                                        tint = saveTint,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                // Clean card imagery without floating Save overlay; all post actions live in the three-dot menu below.
 
                 if (artwork.isVideo) {
                     Surface(
@@ -547,44 +519,127 @@ fun ArtworkMasonryCard(
                         }
                     }
                 }
+
+                if (hasExternalLink) {
+                    val linkBadgeAlignment = when {
+                        !artwork.isVideo -> Alignment.BottomStart
+                        !artwork.isMultiPhoto -> Alignment.BottomEnd
+                        else -> Alignment.BottomEnd
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.Black.copy(alpha = 0.62f),
+                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.36f)),
+                        modifier = Modifier
+                            .align(linkBadgeAlignment)
+                            .padding(
+                                start = 8.dp,
+                                end = 8.dp,
+                                bottom = if (artwork.isVideo && artwork.isMultiPhoto) 34.dp else 8.dp
+                            )
+                            .testTag("website_badge_${artwork.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .widthIn(max = 128.dp)
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Language,
+                                contentDescription = "Website link",
+                                tint = Color.White,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = externalDomain,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
 
         }
 
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+                .padding(start = 3.dp, top = 1.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = artwork.title,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 14.sp
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                CreatorAvatarCircle(
-                    username = artwork.creatorUsername,
-                    avatarUrl = artwork.creatorAvatarUrl,
-                    size = 18.dp,
-                    backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = artwork.creatorUsername,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
+
+            if (hasMenuActions) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints)
+                        val compactW = minOf(placeable.width, 32.dp.roundToPx())
+                        val compactH = minOf(placeable.height, 20.dp.roundToPx())
+                        layout(compactW, compactH) {
+                            placeable.placeRelative(
+                                (compactW - placeable.width) / 2,
+                                (compactH - placeable.height) / 2
+                            )
+                        }
+                    }
+                ) {
+                    IconButton(
+                        onClick = {
+                            com.example.audio.AppSoundManager.playClick()
+                            showActionsPopup = true
+                        },
+                        modifier = Modifier.testTag("artwork_more_${artwork.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreHoriz,
+                            contentDescription = "More options for ${artwork.title}",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+
+                    if (showActionsPopup) {
+                        ArtworkActionsPopup(
+                            isSaved = isSaved,
+                            onDismiss = { showActionsPopup = false },
+                            onToggleSave = onToggleSave,
+                            onShare = onShare,
+                            onDownload = onDownload,
+                            onReport = onReport,
+                            onDelete = onDelete
+                        )
+                    }
+                }
             }
         }
+    }
+
+    if (hasExternalLink && tappedLinkPopupOffset != null) {
+        TappedWebsiteLinkPopup(
+            url = safeExternalUrl,
+            localTapOffset = tappedLinkPopupOffset!!,
+            onDismiss = { tappedLinkPopupOffset = null },
+            secondaryActionLabel = "Open Post",
+            useFullscreenIcon = false,
+            onSecondaryAction = onClick
+        )
+    }
     }
 }
 
@@ -619,15 +674,27 @@ fun ArtspaceSearchBar(
         },
         trailingIcon = {
             if (query.isNotEmpty()) {
-                IconButton(
-                    onClick = { onQueryChange("") },
-                    modifier = Modifier.testTag("clear_search_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = "Clear search",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onSearch,
+                        modifier = Modifier.testTag("search_submit_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = "Search",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = { onQueryChange("") },
+                        modifier = Modifier.testTag("clear_search_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Clear search",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         },
@@ -753,6 +820,13 @@ private fun GlassChipButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isDark = LocalIsDarkTheme.current
+    val textColor = when {
+        selected && isDark -> SoftPinkHomeAccent
+        selected -> LocalSymbolRed.current
+        isDark -> Color.White.copy(alpha = 0.92f)
+        else -> Color(0xFF1C1C1C)
+    }
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
@@ -766,7 +840,7 @@ private fun GlassChipButton(
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),
-            color = if (selected) SoftPinkHomeAccent else Color.White.copy(alpha = 0.92f),
+            color = textColor,
             maxLines = 1
         )
     }
@@ -897,4 +971,35 @@ fun ProfileLinksRow(
         }
     }
 }
+
+/**
+ * Shared high-contrast switch palette for Artspace toggles. Ensures the OFF state has
+ * a clearly distinct track, inner thumb circle, and border instead of blending into one flat shape,
+ * while the ON state stands out clearly with the active theme accent or gallery ink.
+ */
+@Composable
+fun artspaceSwitchColors(): SwitchColors {
+    val isDark = LocalIsDarkTheme.current
+    val offTrack = if (isDark) SwitchOffTrackDark else SwitchOffTrackLight
+    val offThumb = if (isDark) SwitchOffThumbDark else SwitchOffThumbLight
+    val offBorder = if (isDark) SwitchOffBorderDark else SwitchOffBorderLight
+
+    return SwitchDefaults.colors(
+        checkedTrackColor = MaterialTheme.colorScheme.primary,
+        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+        checkedBorderColor = MaterialTheme.colorScheme.primary,
+        checkedIconColor = MaterialTheme.colorScheme.primary,
+        uncheckedTrackColor = offTrack,
+        uncheckedThumbColor = offThumb,
+        uncheckedBorderColor = offBorder,
+        uncheckedIconColor = offTrack,
+        disabledCheckedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+        disabledCheckedThumbColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.90f),
+        disabledCheckedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+        disabledUncheckedTrackColor = offTrack.copy(alpha = 0.65f),
+        disabledUncheckedThumbColor = offThumb.copy(alpha = 0.55f),
+        disabledUncheckedBorderColor = offBorder.copy(alpha = 0.45f)
+    )
+}
+
 

@@ -237,13 +237,14 @@ class ArtspaceRepository(
 
     // --- Profile & Safety Operations ---
 
-    suspend fun ensureUserProfile(defaultDisplayName: String?, defaultAvatarUrl: String?): Result<Unit> {
+    suspend fun ensureUserProfile(defaultDisplayName: String?, defaultAvatarUrl: String?): Result<Boolean> {
         val path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
             val uid = requireUserId()
             val ref = db.collection("users").document(uid)
             val snap = ref.get().await()
-            if (!snap.exists()) {
+            val isNewAccount = !snap.exists()
+            if (isNewAccount) {
                 val safeUsername = (defaultDisplayName?.trim().orEmpty()
                     .ifBlank { "Artist" })
                     .take(32)
@@ -274,7 +275,7 @@ class ArtspaceRepository(
                 val existingLinks = (snap.get("profileLinks") as? List<String>).orEmpty()
                 syncPublicProfile(uid, existingName, existingAvatar, existingLinks)
             }
-            Result.success(Unit)
+            Result.success(isNewAccount)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

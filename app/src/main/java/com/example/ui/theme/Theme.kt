@@ -23,6 +23,7 @@ import com.example.data.AppThemeMode
  * All general UI controls, buttons, pills, borders, and text stay neutral grey/charcoal.
  */
 val LocalSymbolRed = staticCompositionLocalOf { SymbolRedLight }
+val LocalIsDarkTheme = staticCompositionLocalOf { false }
 
 private val ArtspaceLightColorScheme = lightColorScheme(
     primary = NeutralGreyPrimary,
@@ -191,7 +192,10 @@ fun ArtspaceTheme(
         target = swatch,
         label = "gallery_symbol_red"
     )
-    CompositionLocalProvider(LocalSymbolRed provides symbolRed) {
+    CompositionLocalProvider(
+        LocalSymbolRed provides symbolRed,
+        LocalIsDarkTheme provides isDark
+    ) {
         MaterialTheme(
             colorScheme = animatedScheme,
             typography = Typography,

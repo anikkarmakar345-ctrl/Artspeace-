@@ -51,48 +51,70 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+import com.example.ui.theme.LocalIsDarkTheme
+
 /**
- * Shared dark frosted-glass transparency system used by the floating bottom navigation pill
- * and upper Home screen buttons/chips for a cohesive Instagram-inspired look.
+ * Shared frosted-glass transparency system used by the floating bottom navigation pill
+ * and upper Home screen buttons/chips. Adapts seamlessly between dark glass (Dark theme)
+ * and crisp white transparent glass (Light/Bright theme).
  */
-private val GlassBaseTop = Color(0xD61C1C20)
-private val GlassBaseBottom = Color(0xCC111114)
-private val GlassSelectedTop = Color(0xEB2F2F36)
-private val GlassSelectedBottom = Color(0xE0202026)
-private val GlassBorderTop = Color.White.copy(alpha = 0.28f)
-private val GlassBorderMid = Color.White.copy(alpha = 0.10f)
-private val GlassBorderBottom = Color.White.copy(alpha = 0.15f)
-private val GlassSelectedBorderTop = Color.White.copy(alpha = 0.55f)
-private val GlassSelectedBorderBottom = Color.White.copy(alpha = 0.26f)
-private val ActiveIndicatorFillTop = Color.White.copy(alpha = 0.22f)
-private val ActiveIndicatorFillBottom = Color.White.copy(alpha = 0.12f)
-private val ActiveIndicatorRim = Color.White.copy(alpha = 0.22f)
-private val InactiveIconTint = Color.White.copy(alpha = 0.88f)
+private val DarkGlassBaseTop = Color(0xD61C1C20)
+private val DarkGlassBaseBottom = Color(0xCC111114)
+private val DarkGlassSelectedTop = Color(0xEB2F2F36)
+private val DarkGlassSelectedBottom = Color(0xE0202026)
+private val DarkGlassBorderTop = Color.White.copy(alpha = 0.28f)
+private val DarkGlassBorderMid = Color.White.copy(alpha = 0.10f)
+private val DarkGlassBorderBottom = Color.White.copy(alpha = 0.15f)
+private val DarkGlassSelectedBorderTop = Color.White.copy(alpha = 0.55f)
+private val DarkGlassSelectedBorderBottom = Color.White.copy(alpha = 0.26f)
+private val DarkActiveIndicatorFillTop = Color.White.copy(alpha = 0.22f)
+private val DarkActiveIndicatorFillBottom = Color.White.copy(alpha = 0.12f)
+private val DarkActiveIndicatorRim = Color.White.copy(alpha = 0.22f)
+private val DarkInactiveIconTint = Color.White.copy(alpha = 0.88f)
+
+private val LightGlassBaseTop = Color(0xD1FFFFFF)
+private val LightGlassBaseBottom = Color(0xB3F5F4F0)
+private val LightGlassSelectedTop = Color(0xECFFFFFF)
+private val LightGlassSelectedBottom = Color(0xD8EFEDE8)
+private val LightGlassBorderTop = Color.White.copy(alpha = 0.92f)
+private val LightGlassBorderMid = Color(0x1F111111)
+private val LightGlassBorderBottom = Color(0x30111111)
+private val LightGlassSelectedBorderTop = Color(0x661C1C1C)
+private val LightGlassSelectedBorderBottom = Color(0x421C1C1C)
+private val LightActiveIndicatorFillTop = Color(0x1F111111)
+private val LightActiveIndicatorFillBottom = Color(0x10111111)
+private val LightActiveIndicatorRim = Color(0x28111111)
+private val LightInactiveIconTint = Color(0xFF1C1C1C).copy(alpha = 0.78f)
+
 val SoftPinkHomeAccent = Color(0xFFFF8FAB)
 
 /**
- * Applies the shared dark semi-transparent glassmorphic surface (gradient tint, upper specular
- * sheen, hairline frosted border, and soft ambient shadow).
+ * Applies the shared semi-transparent glassmorphic surface (gradient tint, upper specular
+ * sheen, hairline frosted border, and soft ambient shadow) adapted to Light or Dark theme.
  */
+@Composable
 fun Modifier.artspaceGlassPill(
     shape: Shape = CircleShape,
     selected: Boolean = false,
-    shadowElevation: Dp = 10.dp
+    shadowElevation: Dp = 10.dp,
+    isDark: Boolean = LocalIsDarkTheme.current
 ): Modifier = this
     .shadow(
         elevation = shadowElevation,
         shape = shape,
         clip = false,
-        ambientColor = Color.Black.copy(alpha = 0.34f),
-        spotColor = Color.Black.copy(alpha = 0.44f)
+        ambientColor = Color.Black.copy(alpha = if (isDark) 0.34f else 0.12f),
+        spotColor = Color.Black.copy(alpha = if (isDark) 0.44f else 0.16f)
     )
     .clip(shape)
     .background(
         brush = Brush.verticalGradient(
-            colors = if (selected) {
-                listOf(GlassSelectedTop, GlassSelectedBottom)
+            colors = if (isDark) {
+                if (selected) listOf(DarkGlassSelectedTop, DarkGlassSelectedBottom)
+                else listOf(DarkGlassBaseTop, DarkGlassBaseBottom)
             } else {
-                listOf(GlassBaseTop, GlassBaseBottom)
+                if (selected) listOf(LightGlassSelectedTop, LightGlassSelectedBottom)
+                else listOf(LightGlassBaseTop, LightGlassBaseBottom)
             }
         ),
         shape = shape
@@ -100,11 +122,19 @@ fun Modifier.artspaceGlassPill(
     .drawBehind {
         drawRoundRect(
             brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = if (selected) 0.20f else 0.14f),
-                    Color.White.copy(alpha = 0.04f),
-                    Color.Transparent
-                ),
+                colors = if (isDark) {
+                    listOf(
+                        Color.White.copy(alpha = if (selected) 0.20f else 0.14f),
+                        Color.White.copy(alpha = 0.04f),
+                        Color.Transparent
+                    )
+                } else {
+                    listOf(
+                        Color.White.copy(alpha = if (selected) 0.60f else 0.45f),
+                        Color.White.copy(alpha = 0.12f),
+                        Color.Transparent
+                    )
+                },
                 startY = 0f,
                 endY = size.height * 0.58f
             ),
@@ -117,10 +147,12 @@ fun Modifier.artspaceGlassPill(
         border = BorderStroke(
             width = 1.dp,
             brush = Brush.verticalGradient(
-                colors = if (selected) {
-                    listOf(GlassSelectedBorderTop, GlassBorderMid, GlassSelectedBorderBottom)
+                colors = if (isDark) {
+                    if (selected) listOf(DarkGlassSelectedBorderTop, DarkGlassBorderMid, DarkGlassSelectedBorderBottom)
+                    else listOf(DarkGlassBorderTop, DarkGlassBorderMid, DarkGlassBorderBottom)
                 } else {
-                    listOf(GlassBorderTop, GlassBorderMid, GlassBorderBottom)
+                    if (selected) listOf(LightGlassSelectedBorderTop, LightGlassBorderMid, LightGlassSelectedBorderBottom)
+                    else listOf(LightGlassBorderTop, LightGlassBorderMid, LightGlassBorderBottom)
                 }
             )
         ),
@@ -128,28 +160,32 @@ fun Modifier.artspaceGlassPill(
     )
 
 /**
- * Lighter, more transparent, and luminous frosted glass modifier used when the Home
- * header floats over scrolling artwork so the heading and upper buttons stay vibrant.
+ * Lighter, more transparent frosted glass modifier used when the Home header floats
+ * over scrolling artwork so the heading and upper buttons stay legible and luminous.
  */
+@Composable
 fun Modifier.artspaceVibrantGlassPill(
     shape: Shape = CircleShape,
     selected: Boolean = false,
-    shadowElevation: Dp = 12.dp
+    shadowElevation: Dp = 12.dp,
+    isDark: Boolean = LocalIsDarkTheme.current
 ): Modifier = this
     .shadow(
         elevation = shadowElevation,
         shape = shape,
         clip = false,
-        ambientColor = SoftPinkHomeAccent.copy(alpha = 0.24f),
-        spotColor = Color.Black.copy(alpha = 0.36f)
+        ambientColor = SoftPinkHomeAccent.copy(alpha = if (isDark) 0.24f else 0.14f),
+        spotColor = Color.Black.copy(alpha = if (isDark) 0.36f else 0.14f)
     )
     .clip(shape)
     .background(
         brush = Brush.verticalGradient(
-            colors = if (selected) {
-                listOf(Color(0x8A331C30), Color(0x751B1424))
+            colors = if (isDark) {
+                if (selected) listOf(Color(0x8A331C30), Color(0x751B1424))
+                else listOf(Color(0x661E1624), Color(0x5212101A))
             } else {
-                listOf(Color(0x661E1624), Color(0x5212101A))
+                if (selected) listOf(Color(0xCEFFFFFF), Color(0xB3F7EBF0))
+                else listOf(Color(0xADFFFFFF), Color(0x8EF5F4F2))
             }
         ),
         shape = shape
@@ -158,7 +194,7 @@ fun Modifier.artspaceVibrantGlassPill(
         drawRoundRect(
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = if (selected) 0.34f else 0.26f),
+                    Color.White.copy(alpha = if (isDark) (if (selected) 0.34f else 0.26f) else (if (selected) 0.62f else 0.48f)),
                     SoftPinkHomeAccent.copy(alpha = if (selected) 0.14f else 0.08f),
                     Color.Transparent
                 ),
@@ -174,18 +210,34 @@ fun Modifier.artspaceVibrantGlassPill(
         border = BorderStroke(
             width = 1.dp,
             brush = Brush.linearGradient(
-                colors = if (selected) {
-                    listOf(
-                        SoftPinkHomeAccent.copy(alpha = 0.90f),
-                        Color.White.copy(alpha = 0.65f),
-                        SoftPinkHomeAccent.copy(alpha = 0.55f)
-                    )
+                colors = if (isDark) {
+                    if (selected) {
+                        listOf(
+                            SoftPinkHomeAccent.copy(alpha = 0.90f),
+                            Color.White.copy(alpha = 0.65f),
+                            SoftPinkHomeAccent.copy(alpha = 0.55f)
+                        )
+                    } else {
+                        listOf(
+                            SoftPinkHomeAccent.copy(alpha = 0.72f),
+                            Color.White.copy(alpha = 0.54f),
+                            Color.White.copy(alpha = 0.22f)
+                        )
+                    }
                 } else {
-                    listOf(
-                        SoftPinkHomeAccent.copy(alpha = 0.72f),
-                        Color.White.copy(alpha = 0.54f),
-                        Color.White.copy(alpha = 0.22f)
-                    )
+                    if (selected) {
+                        listOf(
+                            Color.White.copy(alpha = 0.95f),
+                            Color(0x551C1C1C),
+                            SoftPinkHomeAccent.copy(alpha = 0.45f)
+                        )
+                    } else {
+                        listOf(
+                            Color.White.copy(alpha = 0.92f),
+                            Color(0x28111111),
+                            SoftPinkHomeAccent.copy(alpha = 0.32f)
+                        )
+                    }
                 }
             )
         ),
@@ -220,7 +272,12 @@ fun FloatingGlassNavBar(
     modifier: Modifier = Modifier
 ) {
     if (items.isEmpty()) return
+    val isDark = LocalIsDarkTheme.current
     val selectedIndex = items.indexOfFirst { it.route == selectedRoute }.coerceAtLeast(0)
+    val indicatorFillTop = if (isDark) DarkActiveIndicatorFillTop else LightActiveIndicatorFillTop
+    val indicatorFillBottom = if (isDark) DarkActiveIndicatorFillBottom else LightActiveIndicatorFillBottom
+    val indicatorRim = if (isDark) DarkActiveIndicatorRim else LightActiveIndicatorRim
+    val inactiveTint = if (isDark) DarkInactiveIconTint else LightInactiveIconTint
 
     Box(
         modifier = modifier
@@ -233,7 +290,7 @@ fun FloatingGlassNavBar(
                 .fillMaxWidth()
                 .widthIn(max = 420.dp)
                 .height(62.dp)
-                .artspaceGlassPill(shape = CircleShape, selected = false, shadowElevation = 18.dp)
+                .artspaceGlassPill(shape = CircleShape, selected = false, shadowElevation = 18.dp, isDark = isDark)
                 .padding(horizontal = 7.dp, vertical = 7.dp)
                 .testTag("floating_bottom_nav_bar")
         ) {
@@ -262,12 +319,12 @@ fun FloatingGlassNavBar(
                         .clip(CircleShape)
                         .background(
                             brush = Brush.verticalGradient(
-                                colors = listOf(ActiveIndicatorFillTop, ActiveIndicatorFillBottom)
+                                colors = listOf(indicatorFillTop, indicatorFillBottom)
                             )
                         )
                         .border(
                             width = 0.75.dp,
-                            color = ActiveIndicatorRim,
+                            color = indicatorRim,
                             shape = CircleShape
                         )
                 )
@@ -280,7 +337,7 @@ fun FloatingGlassNavBar(
                     items.forEach { item ->
                         val isSelected = selectedRoute == item.route
                         val tint by animateColorAsState(
-                            targetValue = if (isSelected) item.activeTint else InactiveIconTint,
+                            targetValue = if (isSelected) item.activeTint else inactiveTint,
                             animationSpec = tween(durationMillis = 220),
                             label = "floating_nav_tint_${item.testTag}"
                         )
@@ -313,7 +370,11 @@ fun FloatingGlassNavBar(
                         ) {
                             if (item.showAvatar) {
                                 val ringColor by animateColorAsState(
-                                    targetValue = if (isSelected) Color.White else Color.White.copy(alpha = 0.55f),
+                                    targetValue = if (isDark) {
+                                        if (isSelected) Color.White else Color.White.copy(alpha = 0.55f)
+                                    } else {
+                                        if (isSelected) Color(0xFF111111) else Color(0xFF1C1C1C).copy(alpha = 0.45f)
+                                    },
                                     animationSpec = tween(durationMillis = 200),
                                     label = "floating_nav_avatar_ring"
                                 )
@@ -339,8 +400,8 @@ fun FloatingGlassNavBar(
                                         username = item.avatarUsername,
                                         avatarUrl = item.avatarUrl,
                                         size = 26.dp,
-                                        backgroundColor = Color.White.copy(alpha = 0.22f),
-                                        contentColor = Color.White
+                                        backgroundColor = if (isDark) Color.White.copy(alpha = 0.22f) else Color(0xFF111111).copy(alpha = 0.10f),
+                                        contentColor = if (isDark) Color.White else Color(0xFF111111)
                                     )
                                 }
                             } else {

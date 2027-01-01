@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DeleteForever
@@ -39,7 +40,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -70,6 +70,7 @@ import com.example.ui.components.SoundEffectsCard
 import com.example.data.AppAccentPalette
 import com.example.ui.components.UiColorSelectorCard
 import com.example.ui.components.ThemeModeSelector
+import com.example.ui.components.artspaceSwitchColors
 
 @Composable
 fun SettingsSafetyScreen(
@@ -115,6 +116,7 @@ fun SettingsSafetyScreen(
     onCheckAgeWithGoogle: (() -> Unit)? = null,
     onUnblockUser: (BlockedUser) -> Unit,
     onSignInWithGoogle: () -> Unit = {},
+    onOpenWelcomeAssistant: () -> Unit = {},
     onSignOut: () -> Unit,
     onDeleteAccount: () -> Unit
 ) {
@@ -299,6 +301,14 @@ fun SettingsSafetyScreen(
                         subtitle = "100% free, non-commercial, copyright-safe rules",
                         tag = "settings_guidelines",
                         onClick = { showGuidelines = true }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRowItem(
+                        icon = Icons.Outlined.AutoAwesome,
+                        title = "App Guide Assistant",
+                        subtitle = "Quick tour of uploading, 18+ safety, cloud sync & themes",
+                        tag = "settings_welcome_assistant",
+                        onClick = onOpenWelcomeAssistant
                     )
                 }
             }
@@ -625,10 +635,7 @@ private fun PrivacyToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = MaterialTheme.colorScheme.primary,
-                checkedThumbColor = MaterialTheme.colorScheme.onPrimary
-            ),
+            colors = artspaceSwitchColors(),
             modifier = Modifier.testTag(tag)
         )
     }

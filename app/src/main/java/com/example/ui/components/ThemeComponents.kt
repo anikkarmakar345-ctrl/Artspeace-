@@ -286,20 +286,24 @@ fun UiColorSelectorCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            val isDefaultSelected = selectedPalette == AppAccentPalette.ROSE
+            val defaultSwatchColor = Color(
+                if (isDark) AppAccentPalette.ROSE.darkSwatchHex else AppAccentPalette.ROSE.lightSwatchHex
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                     Text(
                         text = "UI Colour",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = if (selectedPalette == AppAccentPalette.ROSE) {
-                            "Rose symbols with crisp black depth"
+                        text = if (isDefaultSelected) {
+                            "Default · Rose symbols with crisp black depth"
                         } else {
                             "${selectedPalette.label} accent theme"
                         },
@@ -307,14 +311,52 @@ fun UiColorSelectorCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Box(
+                Surface(
+                    shape = CircleShape,
+                    color = if (isDefaultSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLowest
+                    },
+                    border = if (isDefaultSelected) {
+                        null
+                    } else {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+                    },
                     modifier = Modifier
-                        .size(20.dp)
+                        .minimumInteractiveComponentSize()
                         .clip(CircleShape)
-                        .background(
-                            Color(if (isDark) selectedPalette.darkSwatchHex else selectedPalette.lightSwatchHex)
+                        .testTag("ui_color_default_button")
+                        .clickable {
+                            AppSoundManager.playAccept()
+                            onSelectPalette(AppAccentPalette.ROSE)
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(defaultSwatchColor)
                         )
-                )
+                        Text(
+                            text = "Default",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (isDefaultSelected) FontWeight.Bold else FontWeight.SemiBold
+                            ),
+                            color = if (isDefaultSelected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1
+                        )
+                    }
+                }
             }
 
             Row(

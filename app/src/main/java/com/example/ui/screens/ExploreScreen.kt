@@ -9,10 +9,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
@@ -21,8 +29,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -30,7 +40,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +48,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -50,7 +60,6 @@ import com.example.ui.components.ArtworkMasonryCard
 import com.example.ui.components.ArtspaceSearchBar
 import com.example.ui.components.EmptyGalleryState
 import com.example.ui.components.LoadingGalleryState
-import kotlinx.coroutines.delay
 
 @Composable
 fun ExploreScreen(
@@ -66,19 +75,12 @@ fun ExploreScreen(
     onSelectHashtag: (String?) -> Unit = {},
     onArtworkClick: (ArtworkItem) -> Unit,
     onToggleSave: (ArtworkItem) -> Unit,
+    onShareArtwork: (ArtworkItem) -> Unit = {},
+    onDownloadArtwork: (ArtworkItem) -> Unit = {},
+    onReportArtwork: (ArtworkItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
-
-    // Automatically record a search word after a short pause so typed searches always appear
-    // under the search bar even if the user doesn't tap the keyboard Search key.
-    LaunchedEffect(searchQuery) {
-        val trimmed = searchQuery.trim()
-        if (trimmed.length >= 2) {
-            delay(1000L)
-            onSaveSearch(trimmed)
-        }
-    }
 
     Column(modifier = modifier.fillMaxSize()) {
         Column(
@@ -294,105 +296,463 @@ fun ExploreScreen(
                 subtitle = feedState.message
             )
             is UiState.Success -> {
-                val filtered = remember(feedState.data, searchQuery, selectedHashtag) {
-                    feedState.data.filter { item ->
-                        val tagMatch = selectedHashtag == null || item.hashtags.any { it.equals(selectedHashtag, true) }
-                        val q = searchQuery.trim()
-                        val tagQuery = q.removePrefix("#")
-                        val queryMatch = q.isEmpty() ||
-                            item.title.contains(q, true) ||
-                            item.category.contains(q, true) ||
-                            item.creatorUsername.contains(q, true) ||
-                            item.description.contains(q, true) ||
-                            (tagQuery.isNotEmpty() && item.hashtags.any { it.contains(tagQuery, true) })
-                        tagMatch && queryMatch
-                    }
+                val allArtworks = feedState.data
+                val suggestions = remember(allArtworks) {
+                    buildExploreSearchSuggestions(allArtworks)
+                }
+                val isSearching = searchQuery.isNotBlank()
+                val isShowingResults = isSearching || selectedHashtag != null
+
+                fun runSuggestedSearch(term: String) {
+                    AppSoundManager.playClick()
+                    onSelectHashtag(null)
+                    onSearchQueryChange(term)
+                    onSaveSearch(term)
+                    focusManager.clearFocus()
                 }
 
-                val isSearching = searchQuery.isNotBlank()
-                LazyVerticalStaggeredGrid(
-                    columns = StaggeredGridCells.Adaptive(minSize = 160.dp),
-                    contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 92.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalItemSpacing = 14.dp,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("explore_grid")
-                ) {
-                    if (isSearching) {
-                        item(span = StaggeredGridItemSpan.FullLine) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = if (filtered.size == 1) {
-                                        "1 result for “${searchQuery.trim()}”"
-                                    } else {
-                                        "${filtered.size} results for “${searchQuery.trim()}”"
-                                    },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = "Clear",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clickable {
-                                            onSearchQueryChange("")
-                                            onSelectHashtag(null)
+                if (!isShowingResults) {
+                    LazyColumn(
+                        contentPadding = PaddingValues(top = 2.dp, bottom = 96.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("explore_suggestions_list")
+                    ) {
+                        if (suggestions.isNotEmpty()) {
+                            item(key = "explore_quick_suggestions") {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Suggested searches",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            items = suggestions,
+                                            key = { _, item -> "chip_${item.query}" }
+                                        ) { idx, suggestion ->
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                border = BorderStroke(
+                                                    0.8.dp,
+                                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                                ),
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clip(CircleShape)
+                                                    .clickable { runSuggestedSearch(suggestion.query) }
+                                                    .testTag("explore_suggestion_chip_$idx")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Search,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                    Text(
+                                                        text = suggestion.query,
+                                                        style = MaterialTheme.typography.labelMedium.copy(
+                                                            fontWeight = FontWeight.SemiBold
+                                                        ),
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
                                         }
-                                        .padding(horizontal = 8.dp, vertical = 12.dp)
-                                        .testTag("explore_clear_search")
+                                    }
+                                }
+                            }
+
+                            itemsIndexed(
+                                items = suggestions,
+                                key = { _, item -> "section_${item.query}" }
+                            ) { idx, suggestion ->
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("explore_suggestion_section_$idx")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clickable { runSuggestedSearch(suggestion.query) }
+                                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                                            .testTag("explore_suggestion_header_$idx"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Search,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                }
+                                            }
+                                            Column {
+                                                Text(
+                                                    text = suggestion.query,
+                                                    style = MaterialTheme.typography.titleMedium.copy(
+                                                        fontWeight = FontWeight.Bold
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onBackground,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${suggestion.totalMatches} ideas · Tap to search",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "Search",
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                                contentDescription = "Search ${suggestion.query}",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalAlignment = Alignment.Top,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("explore_suggestion_row_$idx")
+                                    ) {
+                                        items(
+                                            items = suggestion.posts,
+                                            key = { art -> "${suggestion.query}_${art.id}" }
+                                        ) { artwork ->
+                                            ArtworkMasonryCard(
+                                                artwork = artwork,
+                                                isSaved = artwork.id in savedIds,
+                                                fixedImageAspectRatio = 0.80f,
+                                                onClick = { onArtworkClick(artwork) },
+                                                onToggleSave = { onToggleSave(artwork) },
+                                                onShare = { onShareArtwork(artwork) },
+                                                onDownload = { onDownloadArtwork(artwork) },
+                                                onReport = { onReportArtwork(artwork) },
+                                                modifier = Modifier.width(136.dp)
+                                            )
+                                        }
+
+                                        if (suggestion.totalMatches > suggestion.posts.size) {
+                                            item(key = "more_${suggestion.query}") {
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                    border = BorderStroke(
+                                                        0.85.dp,
+                                                        MaterialTheme.colorScheme.outlineVariant
+                                                    ),
+                                                    modifier = Modifier
+                                                        .width(116.dp)
+                                                        .height(170.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .clickable { runSuggestedSearch(suggestion.query) }
+                                                        .testTag("explore_suggestion_see_all_$idx")
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .padding(12.dp),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.Center
+                                                    ) {
+                                                        Surface(
+                                                            shape = CircleShape,
+                                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                                            modifier = Modifier.size(38.dp)
+                                                        ) {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                Icon(
+                                                                    imageVector = Icons.Outlined.Search,
+                                                                    contentDescription = "View all ${suggestion.query}",
+                                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                        Spacer(Modifier.height(8.dp))
+                                                        Text(
+                                                            text = "See all ${suggestion.totalMatches}",
+                                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                                fontWeight = FontWeight.SemiBold
+                                                            ),
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            textAlign = TextAlign.Center
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            item {
+                                EmptyGalleryState(
+                                    title = "No artworks to explore yet",
+                                    subtitle = "Pull down on Home or upload artwork to start discovering."
                                 )
                             }
                         }
-                    } else {
-                        item(span = StaggeredGridItemSpan.FullLine) {
-                            Text(
-                                text = if (selectedHashtag != null) {
-                                    "#${HashtagHelper.displayCategoryLabel(selectedHashtag)} (${filtered.size})"
-                                } else {
-                                    "Discover (${filtered.size})"
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                            )
+                    }
+                } else {
+                    val filtered = remember(allArtworks, searchQuery, selectedHashtag) {
+                        allArtworks.filter { item ->
+                            val tagMatch = selectedHashtag == null || item.hashtags.any { it.equals(selectedHashtag, true) }
+                            val q = searchQuery.trim()
+                            val tagQuery = q.removePrefix("#")
+                            val queryMatch = q.isEmpty() ||
+                                item.title.contains(q, true) ||
+                                item.category.contains(q, true) ||
+                                item.creatorUsername.contains(q, true) ||
+                                item.description.contains(q, true) ||
+                                (tagQuery.isNotEmpty() && item.hashtags.any { it.contains(tagQuery, true) })
+                            tagMatch && queryMatch
                         }
                     }
 
-                    if (filtered.isEmpty()) {
-                        item(span = StaggeredGridItemSpan.FullLine) {
-                            EmptyGalleryState(
-                                title = "No matching artwork",
-                                subtitle = "Try a different search word or clear your search."
-                            )
-                        }
-                    } else {
-                        items(filtered, key = { it.id }) { artwork ->
-                            ArtworkMasonryCard(
-                                artwork = artwork,
-                                isSaved = artwork.id in savedIds,
-                                onClick = {
-                                    val trimmed = searchQuery.trim()
-                                    if (trimmed.isNotEmpty()) {
-                                        onSaveSearch(trimmed)
+                    val matchingChips = remember(suggestions, searchQuery) {
+                        val q = searchQuery.trim()
+                        if (q.isEmpty()) emptyList()
+                        else suggestions.filter {
+                            it.query.contains(q, ignoreCase = true) && !it.query.equals(q, ignoreCase = true)
+                        }.take(5)
+                    }
+
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        AnimatedVisibility(visible = matchingChips.isNotEmpty()) {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(matchingChips, key = { "match_${it.query}" }) { item ->
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = BorderStroke(
+                                            0.75.dp,
+                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(CircleShape)
+                                            .clickable { runSuggestedSearch(item.query) }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Search,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = item.query,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
                                     }
-                                    onArtworkClick(artwork)
-                                },
-                                onToggleSave = { onToggleSave(artwork) }
-                            )
+                                }
+                            }
+                        }
+
+                        LazyVerticalStaggeredGrid(
+                            columns = StaggeredGridCells.Adaptive(minSize = 160.dp),
+                            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 92.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalItemSpacing = 1.dp,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("explore_grid")
+                        ) {
+                            if (isSearching) {
+                                item(span = StaggeredGridItemSpan.FullLine) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (filtered.size == 1) {
+                                                "1 result for “${searchQuery.trim()}”"
+                                            } else {
+                                                "${filtered.size} results for “${searchQuery.trim()}”"
+                                            },
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = "Clear",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .clickable {
+                                                    onSearchQueryChange("")
+                                                    onSelectHashtag(null)
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 12.dp)
+                                                .testTag("explore_clear_search")
+                                        )
+                                    }
+                                }
+                            } else if (selectedHashtag != null) {
+                                item(span = StaggeredGridItemSpan.FullLine) {
+                                    Text(
+                                        text = "#${HashtagHelper.displayCategoryLabel(selectedHashtag)} (${filtered.size})",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            if (filtered.isEmpty()) {
+                                item(span = StaggeredGridItemSpan.FullLine) {
+                                    EmptyGalleryState(
+                                        title = "No matching artwork",
+                                        subtitle = "Try a different search word or clear your search."
+                                    )
+                                }
+                            } else {
+                                items(filtered, key = { it.id }) { artwork ->
+                                    ArtworkMasonryCard(
+                                        artwork = artwork,
+                                        isSaved = artwork.id in savedIds,
+                                        onClick = {
+                                            onArtworkClick(artwork)
+                                        },
+                                        onToggleSave = { onToggleSave(artwork) },
+                                        onShare = { onShareArtwork(artwork) },
+                                        onDownload = { onDownloadArtwork(artwork) },
+                                        onReport = { onReportArtwork(artwork) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+private data class ExploreSearchSuggestion(
+    val query: String,
+    val posts: List<ArtworkItem>,
+    val totalMatches: Int
+)
+
+private fun buildExploreSearchSuggestions(items: List<ArtworkItem>): List<ExploreSearchSuggestion> {
+    if (items.isEmpty()) return emptyList()
+
+    val trendingTagLabels = HashtagHelper.trendingCategories(items, minCount = 5, maxCount = 5)
+        .map { it.label }
+    val curatedQueries = listOf(
+        "Sketches",
+        "Anime Art",
+        "Watercolor",
+        "Photography",
+        "Wallpapers",
+        "Digital Paintings",
+        "Nature Art",
+        "Illustrations",
+        "3D & Motion",
+        "Portrait",
+        "Landscape",
+        "Forest"
+    )
+
+    val seenQueries = HashSet<String>()
+    val candidates = (trendingTagLabels + curatedQueries).filter { q ->
+        val key = q.trim().lowercase()
+        key.isNotEmpty() && seenQueries.add(key)
+    }
+
+    val minRequired = if (items.size >= 15) 5 else 1
+    val usedLeadIds = HashSet<String>()
+    val results = ArrayList<ExploreSearchSuggestion>()
+
+    for (query in candidates) {
+        val clean = query.trim().removePrefix("#")
+        val matches = items.filter { art ->
+            art.category.equals(query, ignoreCase = true) ||
+                art.title.contains(clean, ignoreCase = true) ||
+                art.description.contains(clean, ignoreCase = true) ||
+                art.hashtags.any { it.contains(clean, ignoreCase = true) }
+        }
+        if (matches.size < minRequired) continue
+
+        val prioritized = matches.sortedWith(
+            compareBy<ArtworkItem> { it.id in usedLeadIds }
+                .thenByDescending { it.likeCount + it.saveCount }
+        )
+        val rowPosts = prioritized.take(10)
+        rowPosts.take(5).forEach { usedLeadIds.add(it.id) }
+
+        results.add(
+            ExploreSearchSuggestion(
+                query = query,
+                posts = rowPosts,
+                totalMatches = matches.size
+            )
+        )
+        if (results.size >= 8) break
+    }
+    return results
 }

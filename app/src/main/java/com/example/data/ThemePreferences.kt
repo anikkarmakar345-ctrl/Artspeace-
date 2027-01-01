@@ -46,7 +46,7 @@ enum class AppAccentPalette(
 ) {
     ROSE(
         storageValue = "rose",
-        label = "Rose",
+        label = "Default",
         lightSwatchHex = 0xFFC94A56,
         darkSwatchHex = 0xFFE57A86,
         lightContainerHex = 0xFFE6E5E0,

@@ -28,7 +28,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -108,10 +107,7 @@ fun NotificationsCard(
                 Switch(
                     checked = notificationsEnabled,
                     onCheckedChange = onToggleNotifications,
-                    colors = SwitchDefaults.colors(
-                        checkedTrackColor = MaterialTheme.colorScheme.primary,
-                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary
-                    ),
+                    colors = artspaceSwitchColors(),
                     modifier = Modifier.testTag("toggle_notifications")
                 )
             }
@@ -258,10 +254,7 @@ fun NotificationsCard(
                         Switch(
                             checked = quietHoursEnabled,
                             onCheckedChange = onToggleQuietHours,
-                            colors = SwitchDefaults.colors(
-                                checkedTrackColor = MaterialTheme.colorScheme.primary,
-                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary
-                            ),
+                            colors = artspaceSwitchColors(),
                             modifier = Modifier.testTag("toggle_quiet_hours")
                         )
                     }

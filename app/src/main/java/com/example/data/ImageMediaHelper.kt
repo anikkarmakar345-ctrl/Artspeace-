@@ -278,7 +278,19 @@ object ImageMediaHelper {
                 val safeH = heightPx.coerceIn(16, 4096)
                 val ratio = (safeW.toDouble() / safeH.toDouble()).coerceIn(0.55, 1.85)
 
-                val posterFrame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                val initialFrame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                val posterFrame = if (initialFrame == null || (durationMs >= 1500L && isMostlyDarkFrame(initialFrame))) {
+                    val sampleTimeUs = minOf(durationMs * 500L, 1_500_000L).coerceAtLeast(500_000L)
+                    val sampled = retriever.getFrameAtTime(sampleTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    if (sampled != null) {
+                        initialFrame?.recycle()
+                        sampled
+                    } else {
+                        initialFrame
+                    }
+                } else {
+                    initialFrame
+                }
                 val thumbB64 = if (posterFrame != null) {
                     val thumbBmp = scaleDown(posterFrame, MAX_THUMB_EDGE)
                     val thumbBytes = compressUnderLimit(thumbBmp, maxBytes = 90_000, startQuality = 78, minQuality = 40)
@@ -411,6 +423,88 @@ object ImageMediaHelper {
             quality -= 8
         } while (baos.size() > maxBytes && quality >= minQuality)
         return baos.toByteArray()
+    }
+
+    private fun isMostlyDarkFrame(bitmap: Bitmap): Boolean {
+        return try {
+            val w = bitmap.width.coerceAtLeast(1)
+            val h = bitmap.height.coerceAtLeast(1)
+            var sumLuma = 0L
+            var samples = 0
+            for (yi in 1..4) {
+                for (xi in 1..4) {
+                    val px = bitmap.getPixel((w * xi) / 5, (h * yi) / 5)
+                    val r = (px shr 16) and 0xFF
+                    val g = (px shr 8) and 0xFF
+                    val b = px and 0xFF
+                    sumLuma += (r * 3 + g * 6 + b) / 10
+                    samples++
+                }
+            }
+            samples > 0 && (sumLuma / samples) < 12L
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * Fetches and downscales a remote HTTPS image URL into a compact JPEG Base64 thumbnail
+     * for visual 18+ safety scanning when the user publishes by Image URL.
+     */
+    suspend fun fetchUrlThumbnailBase64(imageUrl: String): String? = withContext(Dispatchers.IO) {
+        val clean = imageUrl.trim()
+        if (!clean.startsWith("https://") && !clean.startsWith("http://")) return@withContext null
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL(clean).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 6_000
+                readTimeout = 6_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "ArtspaceApp/1.0")
+            }
+            if (connection.responseCode !in 200..299) return@withContext null
+            val bytes = connection.inputStream.use { stream ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val read = stream.read(buf)
+                    if (read == -1) break
+                    total += read
+                    if (total > 3 * 1024 * 1024) break
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray()
+            }
+            if (bytes.isEmpty()) return@withContext null
+
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+            val srcW = boundsOpts.outWidth
+            val srcH = boundsOpts.outHeight
+            if (srcW <= 0 || srcH <= 0) return@withContext null
+
+            var inSampleSize = 1
+            val largest = max(srcW, srcH)
+            while (largest / inSampleSize > 768) {
+                inSampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                ?: return@withContext null
+            val scaled = scaleDown(decoded, 384)
+            if (scaled !== decoded) decoded.recycle()
+            val jpegBytes = compressUnderLimit(scaled, maxBytes = 85_000, startQuality = 76, minQuality = 38)
+            scaled.recycle()
+            Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try {
+                connection?.disconnect()
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     /**

@@ -85,7 +85,10 @@ fun CreatorProfileScreen(
     onOpenOwnProfile: () -> Unit,
     onOpenCreatorProfile: (String) -> Unit,
     onArtworkClick: (ArtworkItem) -> Unit,
-    onToggleSave: (ArtworkItem) -> Unit
+    onToggleSave: (ArtworkItem) -> Unit,
+    onShareArtwork: (ArtworkItem) -> Unit = {},
+    onDownloadArtwork: (ArtworkItem) -> Unit = {},
+    onReportArtwork: (ArtworkItem) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -148,9 +151,9 @@ fun CreatorProfileScreen(
 
         LazyVerticalStaggeredGrid(
             columns = StaggeredGridCells.Adaptive(minSize = 160.dp),
-            contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalItemSpacing = 14.dp,
+            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalItemSpacing = 1.dp,
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("creator_profile_grid")
@@ -301,7 +304,10 @@ fun CreatorProfileScreen(
                         artwork = artwork,
                         isSaved = artwork.id in savedIds,
                         onClick = { onArtworkClick(artwork) },
-                        onToggleSave = { onToggleSave(artwork) }
+                        onToggleSave = { onToggleSave(artwork) },
+                        onShare = { onShareArtwork(artwork) },
+                        onDownload = { onDownloadArtwork(artwork) },
+                        onReport = { onReportArtwork(artwork) }
                     )
                 }
             }

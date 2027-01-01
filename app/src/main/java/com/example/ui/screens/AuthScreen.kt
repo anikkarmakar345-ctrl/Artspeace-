@@ -1,28 +1,31 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.view.Surface
+import android.view.TextureView
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -37,15 +40,14 @@ import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,35 +58,38 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.data.attemptAutoSignIn
 import com.example.data.onGoogleSignInClicked
 import com.example.ui.components.ArtspaceGlassButton
 import com.example.ui.components.ArtspacePrimaryButton
+import com.example.ui.theme.DarkGalleryBg
 import com.example.ui.theme.LocalSymbolRed
-import com.example.ui.theme.galleryAmbientGradient
+import com.example.ui.theme.PureCanvas
+import com.example.ui.theme.SoftStone
 import kotlinx.coroutines.delay
 
 @Composable
@@ -94,6 +99,7 @@ fun AuthScreen(
     deletedReasonBanner: String? = null
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
 
     var isLoading by remember { mutableStateOf(false) }
@@ -113,142 +119,120 @@ fun AuthScreen(
         )
     }
 
-    val haloTransition = rememberInfiniteTransition(label = "logo_halo")
-    val haloScale by haloTransition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.07f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "halo_scale"
-    )
-    val glowAlpha by haloTransition.animateFloat(
-        initialValue = 0.14f,
-        targetValue = 0.30f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glow_alpha"
-    )
-    val floatOffsetDp by haloTransition.animateFloat(
-        initialValue = -5f,
-        targetValue = 5f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "logo_float"
-    )
-    val logoBreathScale by haloTransition.animateFloat(
-        initialValue = 0.985f,
-        targetValue = 1.028f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "logo_breath"
-    )
-    val orbitAngle by haloTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "logo_orbit"
-    )
-    val shineProgress by haloTransition.animateFloat(
-        initialValue = -0.6f,
-        targetValue = 1.6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3200, delayMillis = 500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "logo_shine"
-    )
-
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val blendTarget = if (isDark) DarkGalleryBg else PureCanvas
+    val authBackgroundBrush = remember(isDark) {
+        if (isDark) {
+            Brush.verticalGradient(
+                0.0f to DarkGalleryBg,
+                0.48f to DarkGalleryBg,
+                1.0f to Color(0xFF0C0C0B)
+            )
+        } else {
+            Brush.verticalGradient(
+                0.0f to PureCanvas,
+                0.52f to PureCanvas,
+                1.0f to SoftStone
+            )
+        }
+    }
 
-    Box(
+    // Keep status bar icons crisp white over the dark upper animation hero
+    if (!view.isInEditMode) {
+        DisposableEffect(view, isDark) {
+            val window = view.context.findAuthActivity()?.window
+            val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+            controller?.isAppearanceLightStatusBars = false
+            onDispose {
+                controller?.isAppearanceLightStatusBars = !isDark
+            }
+        }
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(galleryAmbientGradient(isDark = isDark))
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .background(authBackgroundBrush)
     ) {
+        val minViewportHeight = maxHeight
+        val heroTopOffset = (maxHeight * 0.12f).coerceIn(36.dp, 108.dp)
+        val heroVideoHeight = if (maxWidth > 540.dp) {
+            340.dp
+        } else {
+            (maxWidth * 0.70f).coerceIn(230.dp, 310.dp)
+        }
+        val heroTotalHeight = heroTopOffset + heroVideoHeight
+
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 520.dp)
-                .align(Alignment.Center)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+                .fillMaxWidth()
+                .heightIn(min = minViewportHeight)
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(12.dp))
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                // Frameless blended Artspace emblem
-                PainterlyBlendedLogo(
-                    haloScale = haloScale,
-                    glowAlpha = glowAlpha,
-                    floatOffsetDp = floatOffsetDp,
-                    logoBreathScale = logoBreathScale,
-                    orbitAngle = orbitAngle,
-                    shineProgress = shineProgress,
+            // Full-bleed upper hero with logo animation and wordmark positioned in the middle
+            Box(modifier = Modifier.fillMaxWidth()) {
+                AuthLogoHeroBanner(
+                    blendColor = blendTarget,
+                    topOffset = heroTopOffset,
+                    videoHeight = heroVideoHeight,
                     modifier = Modifier
-                        .size(132.dp)
+                        .fillMaxWidth()
+                        .height(heroTotalHeight)
+                        .align(Alignment.TopCenter)
                         .testTag("auth_logo_showcase")
                 )
 
-                Spacer(Modifier.height(10.dp))
-
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 520.dp)
+                        .align(Alignment.TopCenter)
+                        .padding(top = heroTotalHeight - 24.dp)
+                        .padding(horizontal = 24.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.free_community_badge),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.free_community_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
-                }
 
-                Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(16.dp))
 
-                // Static, timeless Artspace wordmark in crisp editorial ink with subtle crimson accent dot
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.displayLarge.copy(
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = MaterialTheme.colorScheme.onBackground,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.testTag("auth_static_heading")
-                    )
+                    // Static, timeless Artspace wordmark in crisp editorial ink with subtle crimson accent dot
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.displayLarge.copy(
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.testTag("auth_static_heading")
+                        )
+
                     Spacer(Modifier.width(4.dp))
                     Box(
                         modifier = Modifier
@@ -292,12 +276,18 @@ fun AuthScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
+                }
             }
+
+            Spacer(Modifier.weight(1f))
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 36.dp),
+                    .widthIn(max = 520.dp)
+                    .padding(horizontal = 24.dp)
+                    .padding(top = 36.dp, bottom = 28.dp)
+                    .navigationBarsPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -489,243 +479,238 @@ fun AuthScreen(
 }
 
 /**
- * Renders the Artspace emblem without hard borders or card frames, using offscreen radial
- * alpha feathering and layered translucent pigment washes so it melts into the screen like
- * a hand-painted gouache and watercolor wash.
+ * Full-width edge-to-edge upper hero animation for the Sign-In screen. Plays the looping
+ * widescreen electric Artspace reveal video with center-crop scaling and a smooth multi-stop
+ * downward blend into [blendColor].
  */
 @Composable
-private fun PainterlyBlendedLogo(
-    haloScale: Float,
-    glowAlpha: Float,
-    floatOffsetDp: Float,
-    logoBreathScale: Float,
-    orbitAngle: Float,
-    shineProgress: Float,
+private fun AuthLogoHeroBanner(
+    blendColor: Color,
+    topOffset: androidx.compose.ui.unit.Dp,
+    videoHeight: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier
 ) {
-    val accentColor = LocalSymbolRed.current
-    val tertiaryColor = MaterialTheme.colorScheme.tertiary
-    val secondaryColor = MaterialTheme.colorScheme.onBackground
-    val surfaceLowTint = MaterialTheme.colorScheme.background
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isInspection = LocalInspectionMode.current
+    val heroSkyColor = Color(0xFF000709)
+
+    var videoReady by remember { mutableStateOf(false) }
+    val videoAlpha by animateFloatAsState(
+        targetValue = if (videoReady) 1f else 0f,
+        animationSpec = tween(durationMillis = 360),
+        label = "auth_logo_video_alpha"
+    )
+
+    val mediaPlayerHolder = remember { arrayOfNulls<MediaPlayer>(1) }
+    val surfaceHolder = remember { arrayOfNulls<Surface>(1) }
+    val preparedHolder = remember { BooleanArray(1) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            val mp = mediaPlayerHolder[0] ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> runCatching { if (mp.isPlaying) mp.pause() }
+                Lifecycle.Event.ON_RESUME -> runCatching {
+                    if (preparedHolder[0] && !mp.isPlaying) mp.start()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            preparedHolder[0] = false
+            mediaPlayerHolder[0]?.let { mp ->
+                runCatching {
+                    if (mp.isPlaying) mp.stop()
+                    mp.release()
+                }
+            }
+            mediaPlayerHolder[0] = null
+            surfaceHolder[0]?.let { s -> runCatching { s.release() } }
+            surfaceHolder[0] = null
+        }
+    }
 
     Box(
-        modifier = modifier,
-        contentAlignment = Alignment.Center
+        modifier = modifier
+            .clipToBounds()
+            .background(heroSkyColor)
+            .testTag("auth_app_logo")
     ) {
-        // 1. Soft overlapping ambient washes blending the floating emblem into the canvas
-        Canvas(
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .scale(haloScale)
+                .fillMaxWidth()
+                .padding(top = topOffset)
+                .height(videoHeight)
         ) {
-            val w = size.width
-            val h = size.height
-            val center = Offset(w * 0.5f, h * 0.5f)
-
-            // Soft accent base halo matching the user's chosen UI colour
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        accentColor.copy(alpha = 0.16f + glowAlpha * 0.22f),
-                        accentColor.copy(alpha = 0.05f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.50f, h * 0.50f),
-                    radius = w * 0.48f
-                ),
-                radius = w * 0.48f,
-                center = Offset(w * 0.50f, h * 0.50f)
-            )
-
-            // Off-center subtle neutral charcoal shadow wash (top-right)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        tertiaryColor.copy(alpha = 0.09f),
-                        tertiaryColor.copy(alpha = 0.03f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.62f, h * 0.40f),
-                    radius = w * 0.36f
-                ),
-                radius = w * 0.36f,
-                center = Offset(w * 0.62f, h * 0.40f)
-            )
-
-            // Off-center soft warm stone mist (bottom-left)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        secondaryColor.copy(alpha = 0.22f),
-                        secondaryColor.copy(alpha = 0.07f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.36f, h * 0.60f),
-                    radius = w * 0.34f
-                ),
-                radius = w * 0.34f,
-                center = Offset(w * 0.36f, h * 0.60f)
-            )
-
-            // Delicate subtle sweep arcs framing the blended mark
-            val sweepPathTop = Path().apply {
-                moveTo(w * 0.18f, h * 0.38f)
-                cubicTo(w * 0.32f, h * 0.14f, w * 0.68f, h * 0.12f, w * 0.84f, h * 0.36f)
-            }
-            drawPath(
-                path = sweepPathTop,
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        accentColor.copy(alpha = 0.09f),
-                        secondaryColor.copy(alpha = 0.06f),
-                        Color.Transparent
-                    )
-                ),
-                style = Stroke(width = w * 0.042f, cap = StrokeCap.Round)
-            )
-
-            val sweepPathBottom = Path().apply {
-                moveTo(w * 0.16f, h * 0.66f)
-                cubicTo(w * 0.34f, h * 0.86f, w * 0.66f, h * 0.88f, w * 0.85f, h * 0.64f)
-            }
-            drawPath(
-                path = sweepPathBottom,
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        secondaryColor.copy(alpha = 0.06f),
-                        accentColor.copy(alpha = 0.08f),
-                        Color.Transparent
-                    )
-                ),
-                style = Stroke(width = w * 0.036f, cap = StrokeCap.Round)
-            )
-
-            // Delicate flecks around the soft halo
-            val flecks = listOf(
-                Triple(0.20f, 0.28f, 0.011f),
-                Triple(0.79f, 0.25f, 0.009f),
-                Triple(0.84f, 0.56f, 0.008f),
-                Triple(0.16f, 0.54f, 0.010f),
-                Triple(0.73f, 0.77f, 0.009f),
-                Triple(0.28f, 0.79f, 0.007f),
-                Triple(0.51f, 0.15f, 0.007f)
-            )
-            flecks.forEachIndexed { idx, (fx, fy, fr) ->
-                val tint = if (idx % 2 == 0) accentColor else tertiaryColor
-                drawCircle(
-                    color = tint.copy(alpha = 0.18f),
-                    radius = w * fr,
-                    center = Offset(w * fx, h * fy)
+            if (videoAlpha < 1f) {
+                Image(
+                    painter = painterResource(R.drawable.ic_artspace_mark_transparent),
+                    contentDescription = "Artspace app logo",
+                    contentScale = ContentScale.Fit,
+                    colorFilter = ColorFilter.tint(Color.White),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(116.dp)
+                        .graphicsLayer { alpha = 1f - videoAlpha }
                 )
             }
 
-            // Soft canvas lift behind emblem core for seamless blending
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        surfaceLowTint.copy(alpha = 0.28f),
-                        Color.Transparent
-                    ),
-                    center = center,
-                    radius = w * 0.36f
-                ),
-                radius = w * 0.36f,
-                center = center
+            if (!isInspection) {
+                AndroidView(
+                    factory = { ctx ->
+                        TextureView(ctx).apply {
+                            isOpaque = false
+                            val videoDims = intArrayOf(960, 540)
+                            fun updateCenterCropTransform() {
+                                val viewW = width
+                                val viewH = height
+                                val vidW = videoDims[0]
+                                val vidH = videoDims[1]
+                                if (viewW <= 0 || viewH <= 0 || vidW <= 0 || vidH <= 0) return
+                                val viewRatio = viewW.toFloat() / viewH.toFloat()
+                                val videoRatio = vidW.toFloat() / vidH.toFloat()
+                                val scaleX: Float
+                                val scaleY: Float
+                                if (videoRatio > viewRatio) {
+                                    scaleX = videoRatio / viewRatio
+                                    scaleY = 1f
+                                } else {
+                                    scaleX = 1f
+                                    scaleY = viewRatio / videoRatio
+                                }
+                                setTransform(
+                                    Matrix().apply {
+                                        setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
+                                    }
+                                )
+                            }
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                override fun onSurfaceTextureAvailable(
+                                    surfaceTexture: SurfaceTexture,
+                                    width: Int,
+                                    height: Int
+                                ) {
+                                    updateCenterCropTransform()
+                                    val renderSurface = Surface(surfaceTexture)
+                                    surfaceHolder[0] = renderSurface
+                                    runCatching {
+                                        val mp = MediaPlayer()
+                                        mediaPlayerHolder[0] = mp
+                                        ctx.resources.openRawResourceFd(R.raw.auth_logo_animation).use { afd ->
+                                            mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                                        }
+                                        mp.setSurface(renderSurface)
+                                        mp.isLooping = true
+                                        mp.setVolume(0f, 0f)
+                                        mp.setOnVideoSizeChangedListener { _, vw, vh ->
+                                            if (vw > 0 && vh > 0) {
+                                                videoDims[0] = vw
+                                                videoDims[1] = vh
+                                                updateCenterCropTransform()
+                                            }
+                                        }
+                                        mp.setOnPreparedListener { player ->
+                                            preparedHolder[0] = true
+                                            if (player.videoWidth > 0 && player.videoHeight > 0) {
+                                                videoDims[0] = player.videoWidth
+                                                videoDims[1] = player.videoHeight
+                                            }
+                                            updateCenterCropTransform()
+                                            player.start()
+                                        }
+                                        mp.setOnInfoListener { _, what, _ ->
+                                            if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                                                videoReady = true
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                        mp.setOnErrorListener { _, _, _ ->
+                                            videoReady = false
+                                            true
+                                        }
+                                        mp.prepareAsync()
+                                    }
+                                }
+
+                                override fun onSurfaceTextureSizeChanged(
+                                    surfaceTexture: SurfaceTexture,
+                                    width: Int,
+                                    height: Int
+                                ) {
+                                    updateCenterCropTransform()
+                                }
+
+                                override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
+                                    preparedHolder[0] = false
+                                    mediaPlayerHolder[0]?.let { mp ->
+                                        runCatching {
+                                            if (mp.isPlaying) mp.stop()
+                                            mp.release()
+                                        }
+                                    }
+                                    mediaPlayerHolder[0] = null
+                                    surfaceHolder[0]?.let { s -> runCatching { s.release() } }
+                                    surfaceHolder[0] = null
+                                    return true
+                                }
+
+                                override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) {
+                                    if (!videoReady) {
+                                        videoReady = true
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = videoAlpha }
+                )
+            }
+
+            // Feather top video boundary seamlessly into the upper hero sky
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to heroSkyColor,
+                            1.0f to Color.Transparent
+                        )
+                    )
             )
         }
 
-        // 1b. Slow orbiting luminous arc rings behind the emblem
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .rotate(orbitAngle)
-        ) {
-            val w = size.width
-            val ringRadius = w * 0.41f
-            val topLeft = Offset((w - ringRadius * 2f) / 2f, (size.height - ringRadius * 2f) / 2f)
-            val arcSize = androidx.compose.ui.geometry.Size(ringRadius * 2f, ringRadius * 2f)
-            drawArc(
-                brush = Brush.sweepGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        accentColor.copy(alpha = 0.28f),
-                        accentColor.copy(alpha = 0.05f),
-                        Color.Transparent
-                    )
-                ),
-                startAngle = 0f,
-                sweepAngle = 150f,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = w * 0.008f, cap = StrokeCap.Round)
-            )
-            drawArc(
-                brush = Brush.sweepGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        secondaryColor.copy(alpha = 0.14f),
-                        Color.Transparent
-                    )
-                ),
-                startAngle = 195f,
-                sweepAngle = 120f,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = w * 0.006f, cap = StrokeCap.Round)
-            )
-            // Orbiting tiny accent spark
-            drawCircle(
-                color = accentColor.copy(alpha = 0.55f),
-                radius = w * 0.014f,
-                center = Offset(w * 0.5f + ringRadius, size.height * 0.5f)
-            )
-        }
-
-        // 2. Cleanly blended transparent geometric A emblem with subtle ambient float & shine
+        // Seamless multi-stop bottom fade blending the hero animation into the screen background
         Box(
             modifier = Modifier
-                .size(84.dp)
-                .graphicsLayer {
-                    translationY = floatOffsetDp.dp.toPx()
-                    scaleX = logoBreathScale
-                    scaleY = logoBreathScale
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ic_artspace_mark_transparent),
-                contentDescription = "Artspace app logo",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        compositingStrategy = CompositingStrategy.Offscreen
-                    }
-                    .drawWithContent {
-                        drawContent()
-                        if (shineProgress in -0.25f..1.25f) {
-                            val bandWidth = size.width * 0.42f
-                            val startX = (size.width + bandWidth * 2f) * shineProgress - bandWidth
-                            drawRect(
-                                brush = Brush.linearGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        Color.White.copy(alpha = 0.42f),
-                                        Color.Transparent
-                                    ),
-                                    start = Offset(startX, 0f),
-                                    end = Offset(startX + bandWidth, size.height)
-                                ),
-                                blendMode = BlendMode.SrcAtop
-                            )
-                        }
-                    }
-                    .testTag("auth_app_logo")
-            )
-        }
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(videoHeight * 0.44f)
+                .background(
+                    Brush.verticalGradient(
+                        0.00f to Color.Transparent,
+                        0.18f to blendColor.copy(alpha = 0.08f),
+                        0.42f to blendColor.copy(alpha = 0.34f),
+                        0.66f to blendColor.copy(alpha = 0.68f),
+                        0.84f to blendColor.copy(alpha = 0.92f),
+                        0.94f to blendColor.copy(alpha = 0.99f),
+                        1.00f to blendColor
+                    )
+                )
+        )
     }
 }
+
+private tailrec fun Context.findAuthActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findAuthActivity()
+    else -> null
+}
+

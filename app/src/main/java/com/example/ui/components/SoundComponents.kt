@@ -33,7 +33,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -98,10 +97,7 @@ fun SoundEffectsCard(
                 Switch(
                     checked = soundEnabled,
                     onCheckedChange = onToggleSound,
-                    colors = SwitchDefaults.colors(
-                        checkedTrackColor = MaterialTheme.colorScheme.primary,
-                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary
-                    ),
+                    colors = artspaceSwitchColors(),
                     modifier = Modifier.testTag("toggle_sound_effects")
                 )
             }
@@ -257,10 +253,7 @@ fun BackgroundMusicCard(
                 Switch(
                     checked = musicEnabled,
                     onCheckedChange = onToggleMusic,
-                    colors = SwitchDefaults.colors(
-                        checkedTrackColor = MaterialTheme.colorScheme.primary,
-                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary
-                    ),
+                    colors = artspaceSwitchColors(),
                     modifier = Modifier.testTag("toggle_background_music")
                 )
             }

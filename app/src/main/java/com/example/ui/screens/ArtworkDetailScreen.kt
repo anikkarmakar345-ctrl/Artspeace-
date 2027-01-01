@@ -4,6 +4,8 @@ import android.net.Uri
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -124,10 +126,13 @@ import com.example.ui.components.CreatorAvatarCircle
 import com.example.ui.components.HashtagInputSection
 import com.example.ui.components.MadeWithAiSelector
 import com.example.ui.components.MatureContentBadge
+import com.example.ui.components.ReportArtworkDialog
+import com.example.ui.components.TappedWebsiteLinkPopup
 import com.example.ui.components.TrakButton
 import com.example.ui.components.artspacePressScale
 import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.components.ZoomableImageBox
+import com.example.ui.theme.GALLERY_TRANSITION_MS
 import com.example.ui.theme.LocalSymbolRed
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -191,10 +196,18 @@ fun ArtworkDetailScreen(
     var showEditDialog by remember { mutableStateOf(false) }
     var showFullscreen by remember { mutableStateOf(false) }
     var isInlineZoomed by remember(artwork.id) { mutableStateOf(false) }
-    var zoomGuardActive by remember(artwork.id) { mutableStateOf(false) }
-    var zoomGuardScale by remember(artwork.id) { mutableFloatStateOf(1f) }
-    var zoomGuardOffset by remember(artwork.id) { mutableStateOf(Offset.Zero) }
+    var isInlinePinching by remember(artwork.id) { mutableStateOf(false) }
+    var pinchOverlayActive by remember(artwork.id) { mutableStateOf(false) }
+    var pinchOverlayScale by remember(artwork.id) { mutableFloatStateOf(1f) }
+    var pinchOverlayOffset by remember(artwork.id) { mutableStateOf(Offset.Zero) }
+    var doubleTapOverlayPage by remember(artwork.id) { mutableIntStateOf(0) }
+    var doubleTapOverlayFocus by remember(artwork.id) { mutableStateOf<Offset?>(null) }
     var zoomResetSignal by remember(artwork.id) { mutableIntStateOf(0) }
+    val safeExternalLink = remember(artwork.externalLink) {
+        LinkSafetyHelper.normalizeExternalUrlOrNull(artwork.externalLink).orEmpty()
+    }
+    val hasWebsiteLink = safeExternalLink.isNotEmpty()
+    var inlineLinkPopupOffset by remember(artwork.id, safeExternalLink) { mutableStateOf<Offset?>(null) }
     var editingComment by remember { mutableStateOf<ArtworkComment?>(null) }
     var deletingComment by remember { mutableStateOf<ArtworkComment?>(null) }
     var commentDraft by remember { mutableStateOf("") }
@@ -204,10 +217,21 @@ fun ArtworkDetailScreen(
     val totalSlides = if (artwork.isVideo) 1 else 1 + extraSlideCount
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { totalSlides })
 
-    BackHandler(enabled = zoomGuardActive) {
+    val wholeScreenPinchVisible =
+        !artwork.isVideo && doubleTapOverlayFocus == null && (isInlinePinching || pinchOverlayActive)
+    val isAnyZoomOverlayVisible = wholeScreenPinchVisible || doubleTapOverlayFocus != null
+
+    LaunchedEffect(pagerState.currentPage, isInlineZoomed, showFullscreen, isAnyZoomOverlayVisible) {
+        if (showFullscreen || isInlineZoomed || isAnyZoomOverlayVisible) {
+            inlineLinkPopupOffset = null
+        }
+    }
+
+    BackHandler(enabled = doubleTapOverlayFocus != null || isInlineZoomed) {
+        doubleTapOverlayFocus = null
         zoomResetSignal++
-        zoomGuardActive = false
         isInlineZoomed = false
+        pinchOverlayActive = false
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -216,7 +240,7 @@ fun ArtworkDetailScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .navigationBarsPadding()
-            .verticalScroll(scrollState, enabled = !isInlineZoomed && !zoomGuardActive)
+            .verticalScroll(scrollState, enabled = !isInlineZoomed && !isAnyZoomOverlayVisible)
             .padding(bottom = 28.dp)
     ) {
         // Full-width hero artwork or video extending right up to the top edge with translucent overlay buttons
@@ -245,7 +269,7 @@ fun ArtworkDetailScreen(
             } else {
                 HorizontalPager(
                     state = pagerState,
-                    userScrollEnabled = !isInlineZoomed && !zoomGuardActive && totalSlides > 1,
+                    userScrollEnabled = !isInlineZoomed && !isAnyZoomOverlayVisible && totalSlides > 1,
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(artwork.aspectRatio.coerceIn(0.54f, 1.42f))
@@ -254,21 +278,37 @@ fun ArtworkDetailScreen(
                         resetKey = "${artwork.id}_$page",
                         externalResetSignal = zoomResetSignal,
                         maxScale = 4.5f,
-                        showInlineHint = page == 0 && !zoomGuardActive,
+                        showInlineHint = page == 0 && !isAnyZoomOverlayVisible,
                         showBuiltInResetChip = false,
                         onZoomStateChange = { zoomed ->
                             if (page == pagerState.currentPage) {
                                 isInlineZoomed = zoomed
                             }
                         },
-                        onZoomTransformChange = { active, scale, offset ->
+                        onPinchActiveChange = { pinching ->
                             if (page == pagerState.currentPage) {
-                                zoomGuardActive = active
-                                zoomGuardScale = scale
-                                zoomGuardOffset = offset
+                                isInlinePinching = pinching
                             }
                         },
-                        onTap = { showFullscreen = true },
+                        onZoomTransformChange = { active, scale, offset ->
+                            if (page == pagerState.currentPage) {
+                                pinchOverlayActive = active
+                                pinchOverlayScale = scale
+                                pinchOverlayOffset = offset
+                            }
+                        },
+                        onDoubleTapZoomAt = { normalizedFocus ->
+                            doubleTapOverlayPage = page
+                            doubleTapOverlayFocus = normalizedFocus
+                        },
+                        onTapAt = { tapOffset ->
+                            com.example.audio.AppSoundManager.playClick()
+                            if (hasWebsiteLink) {
+                                inlineLinkPopupOffset = tapOffset
+                            } else if (!isInlineZoomed) {
+                                showFullscreen = true
+                            }
+                        },
                         modifier = Modifier.fillMaxSize()
                     ) {
                         ArtworkSlideImage(
@@ -282,7 +322,18 @@ fun ArtworkDetailScreen(
                     }
                 }
 
-                if (totalSlides > 1 && !zoomGuardActive) {
+                if (hasWebsiteLink && inlineLinkPopupOffset != null) {
+                    TappedWebsiteLinkPopup(
+                        url = safeExternalLink,
+                        localTapOffset = inlineLinkPopupOffset!!,
+                        onDismiss = { inlineLinkPopupOffset = null },
+                        secondaryActionLabel = "Fullscreen",
+                        useFullscreenIcon = true,
+                        onSecondaryAction = { showFullscreen = true }
+                    )
+                }
+
+                if (totalSlides > 1 && !isInlineZoomed && !isAnyZoomOverlayVisible) {
                     Surface(
                         shape = CircleShape,
                         color = Color.Black.copy(alpha = 0.56f),
@@ -890,12 +941,12 @@ fun ArtworkDetailScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.Top
                     ) {
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
                             leftColumn.forEach { item ->
                                 ArtworkMasonryCard(
@@ -908,7 +959,7 @@ fun ArtworkDetailScreen(
                         }
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
                             rightColumn.forEach { item ->
                                 ArtworkMasonryCard(
@@ -925,9 +976,9 @@ fun ArtworkDetailScreen(
         }
     }
 
-    // Full-screen zoom guard overlay: covers status bar, nav bar, buttons, text & comments
-    // continuously during the active pinch gesture without stealing touch focus from the pager.
-    if (zoomGuardActive && !artwork.isVideo) {
+    // Whole-screen pinch-to-zoom overlay: covers status bar, nav bar, buttons & text cleanly
+    // while fingers are pinching, then springs back smoothly the instant fingers leave the screen.
+    if (wholeScreenPinchVisible) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -939,10 +990,10 @@ fun ArtworkDetailScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = zoomGuardScale
-                        scaleY = zoomGuardScale
-                        translationX = zoomGuardOffset.x
-                        translationY = zoomGuardOffset.y
+                        scaleX = pinchOverlayScale
+                        scaleY = pinchOverlayScale
+                        translationX = pinchOverlayOffset.x
+                        translationY = pinchOverlayOffset.y
                     }
             ) {
                 ArtworkSlideImage(
@@ -954,39 +1005,61 @@ fun ArtworkDetailScreen(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+        }
+    }
 
-            Surface(
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.68f),
-                border = BorderStroke(0.85.dp, Color.White.copy(alpha = 0.35f)),
-                onClick = {
-                    zoomResetSignal++
-                    zoomGuardActive = false
-                    isInlineZoomed = false
+    // Whole-screen double-tap zoom overlay: zooms right at the tapped point, covers the entire
+    // screen edge-to-edge while panning freely, and returns to normal on the next double-tap.
+    if (doubleTapOverlayFocus != null && !artwork.isVideo) {
+        var closingDoubleTap by remember(doubleTapOverlayFocus) { mutableStateOf(false) }
+        var overlayLinkPopupOffset by remember(doubleTapOverlayFocus, safeExternalLink) {
+            mutableStateOf<Offset?>(null)
+        }
+        LaunchedEffect(closingDoubleTap) {
+            if (closingDoubleTap) {
+                kotlinx.coroutines.delay(180)
+                doubleTapOverlayFocus = null
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(110f)
+                .background(Color.Black)
+                .testTag("double_tap_zoom_overlay")
+        ) {
+            ZoomableImageBox(
+                resetKey = "${artwork.id}_dt_${doubleTapOverlayPage}_${doubleTapOverlayFocus}",
+                initialFocusFraction = doubleTapOverlayFocus,
+                maxScale = 5f,
+                doubleTapScale = 2.5f,
+                showBuiltInResetChip = true,
+                onDoubleTapReset = { closingDoubleTap = true },
+                onTapAt = { tapOffset ->
+                    if (hasWebsiteLink) {
+                        com.example.audio.AppSoundManager.playClick()
+                        overlayLinkPopupOffset = tapOffset
+                    }
                 },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 26.dp)
-                    .testTag("zoom_guard_reset_chip")
+                modifier = Modifier.fillMaxSize()
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CloseFullscreen,
-                        contentDescription = "Exit zoom",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "${String.format(Locale.US, "%.1f", zoomGuardScale)}x · Reset",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color.White
-                    )
-                }
+                ArtworkSlideImage(
+                    artwork = artwork,
+                    slideIndex = doubleTapOverlayPage,
+                    fullMediaBase64 = fullMediaBase64,
+                    extraPhotosBase64 = extraPhotosBase64,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            if (hasWebsiteLink && overlayLinkPopupOffset != null) {
+                TappedWebsiteLinkPopup(
+                    url = safeExternalLink,
+                    localTapOffset = overlayLinkPopupOffset!!,
+                    onDismiss = { overlayLinkPopupOffset = null }
+                )
             }
         }
     }
@@ -997,6 +1070,10 @@ fun ArtworkDetailScreen(
             onDismissRequest = { showFullscreen = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            var isFullscreenZoomed by remember(artwork.id) { mutableStateOf(false) }
+            var fullscreenLinkPopupOffset by remember(artwork.id, safeExternalLink) {
+                mutableStateOf<Offset?>(null)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1007,15 +1084,31 @@ fun ArtworkDetailScreen(
                     initialPage = pagerState.currentPage,
                     pageCount = { totalSlides }
                 )
+                LaunchedEffect(fullscreenPagerState.currentPage, isFullscreenZoomed) {
+                    if (isFullscreenZoomed) {
+                        fullscreenLinkPopupOffset = null
+                    }
+                }
                 HorizontalPager(
                     state = fullscreenPagerState,
-                    userScrollEnabled = totalSlides > 1,
+                    userScrollEnabled = totalSlides > 1 && !isFullscreenZoomed,
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
                     ZoomableImageBox(
                         resetKey = "${artwork.id}_fs_$page",
                         maxScale = 5f,
                         doubleTapScale = 2.5f,
+                        onZoomStateChange = { zoomed ->
+                            if (page == fullscreenPagerState.currentPage) {
+                                isFullscreenZoomed = zoomed
+                            }
+                        },
+                        onTapAt = { tapOffset ->
+                            if (hasWebsiteLink) {
+                                com.example.audio.AppSoundManager.playClick()
+                                fullscreenLinkPopupOffset = tapOffset
+                            }
+                        },
                         modifier = Modifier.fillMaxSize()
                     ) {
                         ArtworkSlideImage(
@@ -1027,6 +1120,14 @@ fun ArtworkDetailScreen(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
+                }
+
+                if (hasWebsiteLink && fullscreenLinkPopupOffset != null) {
+                    TappedWebsiteLinkPopup(
+                        url = safeExternalLink,
+                        localTapOffset = fullscreenLinkPopupOffset!!,
+                        onDismiss = { fullscreenLinkPopupOffset = null }
+                    )
                 }
 
                 Row(
@@ -1573,135 +1674,53 @@ private fun DetailActionPill(
 ) {
     val accent = LocalSymbolRed.current
     val interactionSource = remember { MutableInteractionSource() }
-    val bgTop = if (active) {
-        accent.copy(alpha = 0.16f)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.96f)
-    }
-    val bgBottom = if (active) {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
-    }
-    val borderBrush = Brush.verticalGradient(
-        colors = if (active) {
-            listOf(accent.copy(alpha = 0.72f), accent.copy(alpha = 0.28f))
-        } else {
-            listOf(
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-            )
-        }
+    val iconTint by animateColorAsState(
+        targetValue = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(durationMillis = GALLERY_TRANSITION_MS),
+        label = "detail_action_icon_tint"
     )
+    val pillShape = RoundedCornerShape(18.dp)
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = Color.Transparent,
-        shadowElevation = if (active) 4.dp else 1.dp,
+    Column(
         modifier = modifier
             .artspacePressScale(interactionSource, pressedScale = 0.93f)
             .height(60.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Brush.verticalGradient(listOf(bgTop, bgBottom)))
-            .border(BorderStroke(1.dp, borderBrush), RoundedCornerShape(18.dp))
+            .clip(pillShape)
+            .background(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = pillShape
+            )
+            .border(
+                border = BorderStroke(
+                    width = 0.75.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
+                ),
+                shape = pillShape
+            )
             .testTag(tag)
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
                 enabled = enabled,
                 onClick = onClick
-            )
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(21.dp)
-            )
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                ),
-                color = if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = iconTint,
+            modifier = Modifier.size(21.dp)
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
     }
-}
-
-@Composable
-private fun ReportArtworkDialog(
-    artworkTitle: String,
-    onDismiss: () -> Unit,
-    onSubmit: (ReportReason, String) -> Unit
-) {
-    var selectedReason by remember { mutableStateOf(ReportReason.COPYRIGHT) }
-    var details by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(decorFitsSystemWindows = false),
-        modifier = Modifier
-            .systemBarsPadding()
-            .imePadding(),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        title = { Text("Report Artwork", style = MaterialTheme.typography.headlineSmall) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Help us review \"$artworkTitle\":",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                ReportReason.entries.forEach { reason ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { selectedReason = reason }
-                    ) {
-                        RadioButton(
-                            selected = selectedReason == reason,
-                            onClick = { selectedReason = reason },
-                            colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary)
-                        )
-                        Text(reason.label, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                OutlinedTextField(
-                    value = details,
-                    onValueChange = { if (it.length <= 500) details = it },
-                    label = { Text("Optional details") },
-                    placeholder = { Text("Add context or original source link…") },
-                    minLines = 2,
-                    maxLines = 3,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .bringIntoViewOnFocus()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSubmit(selectedReason, details.trim()) },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-            ) { Text("Submit Report") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
 }
 
 @Composable

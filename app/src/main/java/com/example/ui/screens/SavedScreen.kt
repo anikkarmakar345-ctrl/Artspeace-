@@ -88,6 +88,9 @@ fun SavedScreen(
     onRenameCollection: (collectionId: String, newName: String) -> Unit = { _, _ -> },
     onDeleteCollection: (collectionId: String, name: String) -> Unit = { _, _ -> },
     onSetArtworkInCollection: (collectionId: String, artworkId: String, include: Boolean) -> Unit = { _, _, _ -> },
+    onShareArtwork: (ArtworkItem) -> Unit = {},
+    onDownloadArtwork: (ArtworkItem) -> Unit = {},
+    onReportArtwork: (ArtworkItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var activeTab by rememberSaveable { mutableStateOf(SavedTab.ALL) }
@@ -230,9 +233,9 @@ fun SavedScreen(
                             } else {
                                 LazyVerticalStaggeredGrid(
                                     columns = StaggeredGridCells.Adaptive(minSize = 160.dp),
-                                    contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 24.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalItemSpacing = 14.dp,
+                                    contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 24.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalItemSpacing = 2.dp,
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .testTag("saved_masonry_grid")
@@ -244,7 +247,10 @@ fun SavedScreen(
                                                 artwork = artwork,
                                                 isSaved = true,
                                                 onClick = { onArtworkClick(artwork) },
-                                                onToggleSave = { onRemoveSaved(artwork) }
+                                                onToggleSave = { onRemoveSaved(artwork) },
+                                                onShare = { onShareArtwork(artwork) },
+                                                onDownload = { onDownloadArtwork(artwork) },
+                                                onReport = { onReportArtwork(artwork) }
                                             )
                                             Surface(
                                                 shape = RoundedCornerShape(50),
@@ -679,9 +685,9 @@ private fun CollageDetailView(
         } else {
             LazyVerticalStaggeredGrid(
                 columns = StaggeredGridCells.Adaptive(minSize = 160.dp),
-                contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalItemSpacing = 14.dp,
+                contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalItemSpacing = 1.dp,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("collage_detail_grid")

@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
@@ -111,8 +112,11 @@ private data class SelectedVideoInfo(
 fun UploadScreen(
     isUploading: Boolean,
     isScanningContent: Boolean = false,
+    uploadErrorMessage: String? = null,
+    onClearUploadError: () -> Unit = {},
     myArtworksState: UiState<List<ArtworkItem>>,
     userProfile: UserProfile? = null,
+    onBack: (() -> Unit)? = null,
     onRequestGoogleAgeCheck: () -> Unit = {},
     onPublish: (
         selectedUri: Uri?,
@@ -165,6 +169,7 @@ fun UploadScreen(
             selectedPhotoUris = merged
             sourceModeName = UploadSourceMode.PHOTO_GALLERY.name
             validationError = null
+            onClearUploadError()
         }
     }
 
@@ -175,6 +180,7 @@ fun UploadScreen(
             selectedVideoUri = uri
             sourceModeName = UploadSourceMode.VIDEO_GALLERY.name
             validationError = null
+            onClearUploadError()
         }
     }
 
@@ -253,22 +259,40 @@ fun UploadScreen(
             .verticalScroll(rememberScrollState())
             .padding(bottom = 28.dp)
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(start = if (onBack != null) 8.dp else 20.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = "Share Artwork",
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Text(
-                text = "Publish images or videos freely to the Artspace community",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (onBack != null) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("upload_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "Share Artwork",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Publish images or videos freely to the Artspace community",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         // Source mode toggle row (Photo / Image URL / Video / Video URL)
@@ -297,6 +321,7 @@ fun UploadScreen(
                     onClick = {
                         sourceModeName = mode.name
                         validationError = null
+                        onClearUploadError()
                     },
                     label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) },
                     leadingIcon = { Icon(icon, null, Modifier.size(18.dp)) },
@@ -499,6 +524,7 @@ fun UploadScreen(
                         onValueChange = {
                             imageUrl = it
                             validationError = null
+                            onClearUploadError()
                         },
                         label = { Text("Direct HTTPS Image URL") },
                         placeholder = { Text("https://example.com/artwork.jpg") },
@@ -645,6 +671,7 @@ fun UploadScreen(
                         onValueChange = {
                             videoUrl = it
                             validationError = null
+                            onClearUploadError()
                         },
                         label = { Text("Direct HTTPS Video URL") },
                         placeholder = { Text("https://example.com/reel.mp4") },
@@ -710,6 +737,7 @@ fun UploadScreen(
                 onValueChange = {
                     if (it.length <= 80) title = it
                     validationError = null
+                    onClearUploadError()
                 },
                 label = { Text(if (sourceMode.isVideo) "Video Title" else "Artwork Title") },
                 placeholder = { Text("e.g., Warm Courtyard Shadows") },
@@ -729,6 +757,7 @@ fun UploadScreen(
                 value = description,
                 onValueChange = {
                     if (it.length <= 600) description = it
+                    onClearUploadError()
                 },
                 label = { Text("Description & Medium") },
                 placeholder = { Text("Share the story, tools, or inspiration behind this piece…") },
@@ -752,6 +781,7 @@ fun UploadScreen(
                     if (it.length <= LinkSafetyHelper.MAX_URL_LENGTH) {
                         externalLink = it
                         validationError = null
+                        onClearUploadError()
                     }
                 },
                 label = { Text("Website Link (optional)") },
@@ -808,6 +838,7 @@ fun UploadScreen(
                 onSelect = { selected ->
                     matureContent = selected
                     validationError = null
+                    onClearUploadError()
                 },
                 onRequestAgeCheck = {
                     if (isUnder18) {
@@ -822,17 +853,19 @@ fun UploadScreen(
                 hashtags = hashtags,
                 onHashtagsChange = { updated ->
                     hashtagsRaw = updated.joinToString(",")
+                    onClearUploadError()
                 }
             )
 
-            if (validationError != null) {
+            val displayedError = validationError ?: uploadErrorMessage
+            if (displayedError != null) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = validationError.orEmpty(),
+                        text = displayedError,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.padding(12.dp)

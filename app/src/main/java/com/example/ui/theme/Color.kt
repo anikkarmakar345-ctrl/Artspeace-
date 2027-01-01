@@ -84,3 +84,13 @@ val SummerBadgeBgDark = Color(0xFF242321)
 val AutumnRustDark = Color(0xFFF5F4F0)
 val AutumnMapleDark = Color(0xFFB8B6B0)
 val AutumnBadgeBgDark = Color(0xFF242321)
+
+// High-contrast Switch off-state tokens (distinct track, thumb, and border)
+val SwitchOffTrackLight = Color(0xFFE4E2DC)
+val SwitchOffThumbLight = Color(0xFF55544F)
+val SwitchOffBorderLight = Color(0xFF8C8A83)
+
+val SwitchOffTrackDark = Color(0xFF1F1E1C)
+val SwitchOffThumbDark = Color(0xFFC2BFB6)
+val SwitchOffBorderDark = Color(0xFF6B6962)
+
