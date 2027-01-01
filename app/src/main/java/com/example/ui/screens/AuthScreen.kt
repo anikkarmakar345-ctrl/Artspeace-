@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
+import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.view.Surface
 import android.view.TextureView
@@ -26,12 +28,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.PersonOutline
@@ -42,6 +48,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -81,7 +89,10 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.audio.AppSoundManager
+import com.example.audio.BackgroundMusicManager
 import com.example.data.attemptAutoSignIn
 import com.example.data.onGoogleSignInClicked
 import com.example.ui.components.ArtspaceGlassButton
@@ -490,9 +501,18 @@ private fun AuthLogoHeroBanner(
     videoHeight: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val isInspection = LocalInspectionMode.current
     val heroSkyColor = Color(0xFF000709)
+    val soundSettingEnabled by AppSoundManager.soundEnabled.collectAsStateWithLifecycle()
+
+    var isHeroAudioMuted by remember(soundSettingEnabled) {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val deviceSilent = audioManager != null && audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL
+        mutableStateOf(!soundSettingEnabled || deviceSilent)
+    }
+    val currentHeroAudioMuted by rememberUpdatedState(isHeroAudioMuted)
 
     var videoReady by remember { mutableStateOf(false) }
     val videoAlpha by animateFloatAsState(
@@ -504,6 +524,21 @@ private fun AuthLogoHeroBanner(
     val mediaPlayerHolder = remember { arrayOfNulls<MediaPlayer>(1) }
     val surfaceHolder = remember { arrayOfNulls<Surface>(1) }
     val preparedHolder = remember { BooleanArray(1) }
+
+    LaunchedEffect(isHeroAudioMuted) {
+        val mp = mediaPlayerHolder[0] ?: return@LaunchedEffect
+        if (preparedHolder[0]) {
+            val vol = if (isHeroAudioMuted) 0f else 0.9f
+            runCatching { mp.setVolume(vol, vol) }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        BackgroundMusicManager.pushTemporaryPause()
+        onDispose {
+            BackgroundMusicManager.popTemporaryPause()
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -598,12 +633,19 @@ private fun AuthLogoHeroBanner(
                                     runCatching {
                                         val mp = MediaPlayer()
                                         mediaPlayerHolder[0] = mp
+                                        mp.setAudioAttributes(
+                                            AudioAttributes.Builder()
+                                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                                                .build()
+                                        )
                                         ctx.resources.openRawResourceFd(R.raw.auth_logo_animation).use { afd ->
                                             mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
                                         }
                                         mp.setSurface(renderSurface)
                                         mp.isLooping = true
-                                        mp.setVolume(0f, 0f)
+                                        val initialVol = if (currentHeroAudioMuted) 0f else 0.9f
+                                        mp.setVolume(initialVol, initialVol)
                                         mp.setOnVideoSizeChangedListener { _, vw, vh ->
                                             if (vw > 0 && vh > 0) {
                                                 videoDims[0] = vw
@@ -613,6 +655,8 @@ private fun AuthLogoHeroBanner(
                                         }
                                         mp.setOnPreparedListener { player ->
                                             preparedHolder[0] = true
+                                            val preparedVol = if (currentHeroAudioMuted) 0f else 0.9f
+                                            runCatching { player.setVolume(preparedVol, preparedVol) }
                                             if (player.videoWidth > 0 && player.videoHeight > 0) {
                                                 videoDims[0] = player.videoWidth
                                                 videoDims[1] = player.videoHeight
@@ -705,6 +749,38 @@ private fun AuthLogoHeroBanner(
                     )
                 )
         )
+
+        IconButton(
+            onClick = { isHeroAudioMuted = !isHeroAudioMuted },
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 6.dp, end = 10.dp)
+                .testTag("auth_animation_sound_toggle")
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.48f))
+            ) {
+                Icon(
+                    imageVector = if (isHeroAudioMuted) {
+                        Icons.AutoMirrored.Outlined.VolumeOff
+                    } else {
+                        Icons.AutoMirrored.Outlined.VolumeUp
+                    },
+                    contentDescription = if (isHeroAudioMuted) {
+                        "Unmute sign-in animation sound"
+                    } else {
+                        "Mute sign-in animation sound"
+                    },
+                    tint = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }
 

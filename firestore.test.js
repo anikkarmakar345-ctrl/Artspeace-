@@ -1136,4 +1136,102 @@ test("Public profile exposes only minimal fields and enforces Trak rules", async
   );
 });
 
+// --- USER NOTIFICATIONS INBOX ---
+
+test("Notifications inbox: owner create, mark read, delete, and strict validation/isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const nowMs = Date.now() - 2000;
+  const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
+  const ts = pastDate(2000);
+
+  // Valid following_post notification owned by Alice
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("post_art_1").set({
+      userId: ALICE_UID,
+      type: "following_post",
+      title: "BobArtist shared a new post",
+      body: "Morning Light Sketch",
+      creatorId: BOB_UID,
+      creatorUsername: "BobArtist",
+      creatorAvatarUrl: "",
+      artworkId: "art_1",
+      artworkTitle: "Morning Light Sketch",
+      artworkImageUrl: "https://example.com/art1.jpg",
+      read: false,
+      createdAtMs: nowMs,
+      expiresAtMs: nowMs + threeDaysMs,
+      createdAt: ts,
+    })
+  );
+
+  // Owner can list notifications
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").get()
+  );
+
+  // Cross-user read & write denied
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("notifications").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("notifications").doc("post_art_2").set({
+      userId: ALICE_UID,
+      type: "following_post",
+      title: "Spam",
+      body: "Cross user write",
+      read: false,
+      createdAtMs: nowMs,
+      expiresAtMs: nowMs + threeDaysMs,
+      createdAt: ts,
+    })
+  );
+
+  // Owner can mark notification read
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("post_art_1").update({
+      read: true,
+    })
+  );
+
+  // Owner cannot mutate expiresAtMs or title after creation
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("post_art_1").update({
+      expiresAtMs: nowMs + threeDaysMs * 2,
+    })
+  );
+
+  // Invalid type or invalid expiresAtMs rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("bad_notif").set({
+      userId: ALICE_UID,
+      type: "promo_spam",
+      title: "Invalid",
+      body: "Invalid type",
+      read: false,
+      createdAtMs: nowMs,
+      expiresAtMs: nowMs + threeDaysMs,
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("bad_ttl").set({
+      userId: ALICE_UID,
+      type: "reminder",
+      title: "Bad TTL",
+      body: "Expires before creation",
+      read: false,
+      createdAtMs: nowMs,
+      expiresAtMs: nowMs - 1000,
+      createdAt: ts,
+    })
+  );
+
+  // Owner can delete expired or dismissed notification
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("post_art_1").delete()
+  );
+});
+
+
 

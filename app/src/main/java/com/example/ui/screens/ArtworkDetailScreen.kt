@@ -114,6 +114,7 @@ import com.example.model.ReportReason
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.model.formatVideoDuration
+import com.example.ui.components.AdBannerCard
 import com.example.ui.components.AiDisclosureBadge
 import com.example.ui.components.ArtworkAsyncImage
 import com.example.ui.components.ArtworkHashtagChipsRow
@@ -892,6 +893,11 @@ fun ArtworkDetailScreen(
                     }
                 }
             }
+
+            AdBannerCard(
+                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                testTag = "detail_ad_banner"
+            )
 
             // --- Related Posts Section ---
             if (relatedArtworks.isNotEmpty()) {

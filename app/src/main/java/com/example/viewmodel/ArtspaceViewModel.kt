@@ -22,6 +22,8 @@ import com.example.data.MatureContentDetector
 import com.example.data.MatureEnforcement
 import com.example.data.MatureScanResult
 import com.example.data.MatureWarningState
+import com.example.data.NotificationSeenStore
+import com.example.data.OnboardingPreferences
 import com.example.data.ViewHistoryStore
 import com.example.data.friendlyErrorMessage
 import com.example.model.AgeSafetyPolicy
@@ -35,6 +37,7 @@ import com.example.model.HashtagCategory
 import com.example.model.HashtagHelper
 import com.example.model.HomeFeedOrdering
 import com.example.model.LeaderboardEntry
+import com.example.model.NotificationTtlPolicy
 import com.example.model.PublicProfile
 import com.example.model.RankedLeaderboardEntry
 import com.example.model.ReportReason
@@ -44,9 +47,12 @@ import com.example.model.ShowcaseCatalog
 import com.example.model.TrakerEntry
 import com.example.model.TrakingEntry
 import com.example.model.UiState
+import com.example.model.UserNotification
 import com.example.model.UserProfile
 import com.example.model.WeeklyPeriodUtil
 import com.example.model.toUiItem
+import com.example.notifications.ArtspaceNotificationManager
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -72,16 +78,26 @@ class ArtspaceViewModel(
     val currentUserId: String,
     private val authDisplayName: String?,
     private val authEmail: String?,
-    private val authPhotoUrl: String?
+    private val authPhotoUrl: String?,
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     val isGuestMode: Boolean = guestStore != null
+    private val seenStore: NotificationSeenStore? =
+        appContext?.applicationContext?.let { NotificationSeenStore(it) }
+    private val inMemoryHandledArtworks = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val inMemoryImportedReminders = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val _clockTickMs = MutableStateFlow(System.currentTimeMillis())
+    private val _notificationsLoaded = MutableStateFlow(guestStore != null)
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
     private val _soundEvents = MutableSharedFlow<AppSound>(extraBufferCapacity = 16)
     val soundEvents: SharedFlow<AppSound> = _soundEvents.asSharedFlow()
+
+    private val _savedPopupEvents = MutableSharedFlow<Long>(extraBufferCapacity = 8)
+    val savedPopupEvents: SharedFlow<Long> = _savedPopupEvents.asSharedFlow()
 
     private suspend fun emitFeedback(message: String, sound: AppSound) {
         _soundEvents.emit(sound)
@@ -90,6 +106,22 @@ class ArtspaceViewModel(
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _userInterests = MutableStateFlow<Set<String>>(emptySet())
+    val userInterests: StateFlow<Set<String>> = _userInterests.asStateFlow()
+
+    fun loadUserInterests(context: Context, userId: String) {
+        if (userId.isNotBlank()) {
+            _userInterests.value = OnboardingPreferences.getSavedInterests(context, userId)
+        }
+    }
+
+    fun saveUserInterests(context: Context, userId: String, interests: Set<String>) {
+        _userInterests.value = interests
+        if (userId.isNotBlank()) {
+            OnboardingPreferences.saveInterests(context, userId, interests)
+        }
+    }
 
     private val _selectedCategory = MutableStateFlow<ArtCategory?>(null)
     val selectedCategory: StateFlow<ArtCategory?> = _selectedCategory.asStateFlow()
@@ -418,6 +450,37 @@ class ArtspaceViewModel(
     val myTrakingIds: StateFlow<Set<String>> = myTraking
         .map { list -> list.map { it.targetUserId }.toSet() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
+
+    private val rawNotifications: StateFlow<List<UserNotification>> =
+        if (guestStore != null) {
+            guestStore.notifications
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), guestStore.notifications.value)
+        } else {
+            repository!!.observeNotifications(currentUserId)
+                .onEach { _notificationsLoaded.value = true }
+                .catch { error ->
+                    _notificationsLoaded.value = true
+                    if (isPureCancellation(error)) throw error
+                    Log.w(TAG, "Error observing notifications", error)
+                    emit(emptyList())
+                }
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+        }
+
+    val notifications: StateFlow<List<UserNotification>> =
+        combine(rawNotifications, _clockTickMs) { list, nowMs ->
+            list.filterNot { NotificationTtlPolicy.isExpired(it, nowMs) }
+                .sortedByDescending { NotificationTtlPolicy.effectiveCreatedAtMs(it, nowMs) }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val unreadNotificationCount: StateFlow<Int> =
+        notifications
+            .map { list -> list.count { !it.read } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), 0)
+
+    init {
+        startNotificationObservers()
+    }
 
     /**
      * Merged gallery feed:
@@ -1029,7 +1092,10 @@ class ArtspaceViewModel(
                 } else null
 
             ImageMediaHelper.saveArtworkToGallery(context, artwork, fullMedia)
-                .onSuccess { msg -> emitFeedback(msg, AppSound.ACCEPT) }
+                .onSuccess {
+                    _soundEvents.emit(AppSound.ACCEPT)
+                    _savedPopupEvents.emit(System.currentTimeMillis())
+                }
                 .onFailure { error -> emitFeedback(error.message ?: "Download failed.", AppSound.DENIED) }
             _isActionBusy.value = false
         }
@@ -1377,6 +1443,7 @@ class ArtspaceViewModel(
     fun deleteAccount(onDataDeleted: () -> Unit) {
         viewModelScope.launch {
             _isActionBusy.value = true
+            seenStore?.clearUser(currentUserId)
             if (guestStore != null) {
                 guestStore.clearAllGuestData()
                 _fullMediaCache.value = emptyMap()
@@ -1919,8 +1986,243 @@ class ArtspaceViewModel(
         }
     }
 
+    // --- Notifications Inbox (Following Post Alerts & 3-Day Auto-Expiration) ---
+
+    private fun startNotificationObservers() {
+        viewModelScope.launch {
+            while (true) {
+                delay(60_000L)
+                pruneExpiredNotifications()
+            }
+        }
+
+        viewModelScope.launch {
+            rawNotifications.collect { list ->
+                val nowMs = System.currentTimeMillis()
+                val expiredIds = list.filter { NotificationTtlPolicy.isExpired(it, nowMs) }
+                    .map { it.id }
+                    .filter { it.isNotBlank() }
+                if (expiredIds.isNotEmpty()) {
+                    if (guestStore != null) {
+                        guestStore.pruneExpiredNotifications(nowMs)
+                    } else {
+                        repository?.deleteNotifications(expiredIds)
+                    }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
+                ArtspaceNotificationManager.localReminderEvents,
+                rawNotifications,
+                _notificationsLoaded
+            ) { events, existingNotifs, loaded ->
+                Triple(events, existingNotifs, loaded)
+            }.collect { (events, existingNotifs, loaded) ->
+                if (!loaded) return@collect
+                val nowMs = System.currentTimeMillis()
+                val existingIds = existingNotifs.map { it.id }.toSet()
+                events.forEach { ev ->
+                    if (ev.createdAtMs <= 0L) return@forEach
+                    if (nowMs - ev.createdAtMs >= NotificationTtlPolicy.THREE_DAYS_MS) return@forEach
+                    if (ev.id in existingIds) return@forEach
+                    if (seenStore?.hasImportedReminder(currentUserId, ev.id) == true) return@forEach
+                    if (!inMemoryImportedReminders.add(ev.id)) return@forEach
+
+                    seenStore?.markReminderImported(currentUserId, ev.id)
+                    val notification = UserNotification(
+                        id = ev.id,
+                        userId = currentUserId,
+                        type = NotificationTtlPolicy.TYPE_REMINDER,
+                        title = ev.title,
+                        body = ev.body,
+                        read = false,
+                        createdAtMs = ev.createdAtMs,
+                        expiresAtMs = ev.createdAtMs + NotificationTtlPolicy.THREE_DAYS_MS,
+                        createdAt = Timestamp(java.util.Date(ev.createdAtMs))
+                    )
+                    if (guestStore != null) {
+                        guestStore.addNotification(notification, nowMs)
+                    } else {
+                        repository?.saveNotification(notification)
+                    }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
+                approvedArtworksStream,
+                myTraking,
+                blockedUsers,
+                userProfile,
+                combine(rawNotifications, _notificationsLoaded) { list, loaded -> list to loaded }
+            ) { artState, trakingList, blocked, profileState, notifPair ->
+                if (artState !is UiState.Success || !notifPair.second || trakingList.isEmpty()) {
+                    return@combine emptyList<Pair<ArtworkItem, Long>>()
+                }
+                val nowMs = System.currentTimeMillis()
+                val trakingByCreatorId = trakingList.associateBy { it.targetUserId }
+                val blockedSet = blocked.map { it.blockedUserId }.toSet()
+                val profile = (profileState as? UiState.Success)?.data
+                val familyOn = AgeSafetyPolicy.isFamilyModeEnforced(profile)
+                val existingIds = notifPair.first.map { it.id }.toSet()
+
+                artState.data.mapNotNull { artwork ->
+                    if (artwork.isShowcase) return@mapNotNull null
+                    if (artwork.creatorId == currentUserId) return@mapNotNull null
+                    if (artwork.creatorId in blockedSet) return@mapNotNull null
+                    if (familyOn && artwork.matureContent) return@mapNotNull null
+
+                    val trakingEntry = trakingByCreatorId[artwork.creatorId] ?: return@mapNotNull null
+                    val artworkCreatedMs = artwork.createdAt?.toDate()?.time ?: return@mapNotNull null
+                    val trakingCreatedMs = trakingEntry.createdAt?.toDate()?.time ?: return@mapNotNull null
+                    if (artworkCreatedMs <= 0L || trakingCreatedMs <= 0L) return@mapNotNull null
+                    if (artworkCreatedMs < trakingCreatedMs - FOLLOW_SKEW_TOLERANCE_MS) return@mapNotNull null
+                    if (nowMs - artworkCreatedMs >= NotificationTtlPolicy.THREE_DAYS_MS) return@mapNotNull null
+
+                    val notifId = NotificationTtlPolicy.followingPostNotificationId(artwork.id)
+                    if (notifId in existingIds) return@mapNotNull null
+                    if (seenStore?.hasHandledArtwork(currentUserId, artwork.id) == true) return@mapNotNull null
+                    if (artwork.id in inMemoryHandledArtworks) return@mapNotNull null
+
+                    artwork to artworkCreatedMs
+                }
+            }.collect { pendingAlerts ->
+                pendingAlerts.forEach { (artwork, artworkCreatedMs) ->
+                    if (!inMemoryHandledArtworks.add(artwork.id)) return@forEach
+                    seenStore?.markArtworkHandled(currentUserId, artwork.id)
+
+                    val creatorName = artwork.creatorUsername.trim().ifBlank { "Creator" }.take(40)
+                    val artworkTitle = artwork.title.trim().ifBlank { "New Artwork" }.take(80)
+                    val notifId = NotificationTtlPolicy.followingPostNotificationId(artwork.id)
+                    val notification = UserNotification(
+                        id = notifId,
+                        userId = currentUserId,
+                        type = NotificationTtlPolicy.TYPE_FOLLOWING_POST,
+                        title = "$creatorName shared a new post",
+                        body = "\"$artworkTitle\" in ${artwork.category}",
+                        creatorId = artwork.creatorId,
+                        creatorUsername = creatorName,
+                        creatorAvatarUrl = artwork.creatorAvatarUrl,
+                        artworkId = artwork.id,
+                        artworkTitle = artworkTitle,
+                        artworkThumbnailBase64 = artwork.thumbnailBase64.takeIf { it.length <= 160000 }.orEmpty(),
+                        artworkImageUrl = artwork.imageUrl,
+                        read = false,
+                        createdAtMs = artworkCreatedMs,
+                        expiresAtMs = artworkCreatedMs + NotificationTtlPolicy.THREE_DAYS_MS,
+                        createdAt = Timestamp(java.util.Date(artworkCreatedMs))
+                    )
+
+                    val savedOk = if (guestStore != null) {
+                        guestStore.addNotification(notification)
+                        true
+                    } else {
+                        repository?.saveNotification(notification)?.isSuccess == true
+                    }
+
+                    if (savedOk) {
+                        appContext?.let { ctx ->
+                            ArtspaceNotificationManager.showFollowingPostNotification(
+                                context = ctx,
+                                creatorUsername = creatorName,
+                                artworkTitle = artworkTitle,
+                                artworkId = artwork.id,
+                                categoryLabel = artwork.category
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun pruneExpiredNotifications() {
+        val nowMs = System.currentTimeMillis()
+        _clockTickMs.value = nowMs
+        viewModelScope.launch {
+            if (guestStore != null) {
+                guestStore.pruneExpiredNotifications(nowMs)
+            } else {
+                val expiredIds = rawNotifications.value
+                    .filter { NotificationTtlPolicy.isExpired(it, nowMs) }
+                    .map { it.id }
+                    .filter { it.isNotBlank() }
+                if (expiredIds.isNotEmpty()) {
+                    repository?.deleteNotifications(expiredIds)
+                }
+            }
+        }
+    }
+
+    fun markNotificationRead(notificationId: String) {
+        if (notificationId.isBlank()) return
+        val target = rawNotifications.value.firstOrNull { it.id == notificationId } ?: return
+        if (target.read) return
+        viewModelScope.launch {
+            if (guestStore != null) {
+                guestStore.markNotificationRead(notificationId, read = true)
+            } else {
+                repository?.markNotificationRead(notificationId, read = true)
+            }
+        }
+    }
+
+    fun markAllNotificationsRead() {
+        val unreadIds = notifications.value.filterNot { it.read }.map { it.id }.filter { it.isNotBlank() }
+        if (unreadIds.isEmpty()) return
+        viewModelScope.launch {
+            if (guestStore != null) {
+                guestStore.markAllNotificationsRead()
+                emitFeedback("All notifications marked as read.", AppSound.ACCEPT)
+            } else {
+                repository?.markAllNotificationsRead(unreadIds)
+                    ?.onSuccess { emitFeedback("All notifications marked as read.", AppSound.ACCEPT) }
+                    ?.onFailure { err ->
+                        emitFeedback(friendlyErrorMessage(err, "Could not mark notifications read."), AppSound.DENIED)
+                    }
+            }
+        }
+    }
+
+    fun deleteNotification(notificationId: String) {
+        if (notificationId.isBlank()) return
+        viewModelScope.launch {
+            if (guestStore != null) {
+                guestStore.deleteNotification(notificationId)
+                _soundEvents.emit(AppSound.CANCEL)
+            } else {
+                repository?.deleteNotification(notificationId)
+                    ?.onSuccess { _soundEvents.emit(AppSound.CANCEL) }
+                    ?.onFailure { err ->
+                        emitFeedback(friendlyErrorMessage(err, "Could not delete notification."), AppSound.DENIED)
+                    }
+            }
+        }
+    }
+
+    fun clearAllNotifications() {
+        val ids = notifications.value.map { it.id }.filter { it.isNotBlank() }
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            if (guestStore != null) {
+                guestStore.clearAllNotifications()
+                emitFeedback("Notifications cleared.", AppSound.CANCEL)
+            } else {
+                repository?.deleteNotifications(ids)
+                    ?.onSuccess { emitFeedback("Notifications cleared.", AppSound.CANCEL) }
+                    ?.onFailure { err ->
+                        emitFeedback(friendlyErrorMessage(err, "Could not clear notifications."), AppSound.DENIED)
+                    }
+            }
+        }
+    }
+
     private companion object {
         const val TAG = "ArtspaceVM"
         const val STOP_TIMEOUT_MS = 5000L
+        const val FOLLOW_SKEW_TOLERANCE_MS = 15_000L
     }
 }

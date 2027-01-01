@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -558,7 +559,7 @@ object ImageMediaHelper {
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val isVideo = artwork.isVideo
-            val bytes = if (isVideo) {
+            val rawBytes = if (isVideo) {
                 when {
                     !fullMediaBase64.isNullOrBlank() -> Base64.decode(fullMediaBase64, Base64.NO_WRAP)
                     artwork.videoUrl.startsWith("https://") || artwork.videoUrl.startsWith("http://") -> {
@@ -581,49 +582,86 @@ object ImageMediaHelper {
                 IllegalStateException(if (isVideo) "Video could not be loaded." else "Artwork image could not be loaded.")
             )
 
-            val safeName = artwork.title
-                .replace(Regex("[^a-zA-Z0-9_\\- ]"), "")
-                .trim()
-                .replace(" ", "_")
-                .ifBlank { "artspace_artwork" }
-                .take(40)
-            val ext = if (isVideo) "mp4" else "jpg"
+            val savedAtMs = System.currentTimeMillis()
+            val outputBytes = if (isVideo) {
+                rawBytes
+            } else {
+                ArtspaceDownloadProvenance.stampAndEmbedProvenance(
+                    context = context,
+                    sourceBytes = rawBytes,
+                    artwork = artwork,
+                    downloadedAtMs = savedAtMs
+                )
+            }
+
             val mimeType = if (isVideo) "video/mp4" else "image/jpeg"
-            val collectionUri = if (isVideo) {
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            } else {
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            }
-            val relativeFolder = if (isVideo) {
-                "${Environment.DIRECTORY_MOVIES}/Artspace"
-            } else {
-                "${Environment.DIRECTORY_PICTURES}/Artspace"
-            }
-            val fileName = "${safeName}_${System.currentTimeMillis()}.$ext"
-
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, relativeFolder)
-                    put(MediaStore.MediaColumns.IS_PENDING, 1)
-                }
-            }
-
-            val resolver = context.contentResolver
-            val uri = resolver.insert(collectionUri, values)
-                ?: return@withContext Result.failure(IllegalStateException("Unable to save file to gallery."))
-
-            resolver.openOutputStream(uri)?.use { stream ->
-                stream.write(bytes)
-            } ?: return@withContext Result.failure(IllegalStateException("Unable to open gallery output stream."))
+            val albumName = ArtspaceDownloadProvenance.ALBUM_FOLDER_NAME
+            val fileName = ArtspaceDownloadProvenance.buildArtspaceFileName(
+                title = artwork.title,
+                isVideo = isVideo,
+                timestampMs = savedAtMs
+            )
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val doneValues = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-                resolver.update(uri, doneValues, null, null)
+                val collectionUri = if (isVideo) {
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                } else {
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                }
+                val relativeFolder = if (isVideo) {
+                    "${Environment.DIRECTORY_MOVIES}/$albumName"
+                } else {
+                    "${Environment.DIRECTORY_PICTURES}/$albumName"
+                }
+
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relativeFolder)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    if (!isVideo) {
+                        put(
+                            MediaStore.Images.Media.DESCRIPTION,
+                            ArtspaceDownloadProvenance.buildGalleryDescription(artwork)
+                        )
+                    }
+                }
+
+                val resolver = context.contentResolver
+                val uri = resolver.insert(collectionUri, values)
+                    ?: return@withContext Result.failure(IllegalStateException("Unable to save file to gallery."))
+
+                try {
+                    resolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(outputBytes)
+                    } ?: throw IllegalStateException("Unable to open gallery output stream.")
+
+                    val doneValues = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                    resolver.update(uri, doneValues, null, null)
+                } catch (writeErr: Exception) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw writeErr
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val baseDir = Environment.getExternalStoragePublicDirectory(
+                    if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+                )
+                val artspaceDir = File(baseDir, albumName)
+                if (!artspaceDir.exists() && !artspaceDir.mkdirs()) {
+                    return@withContext Result.failure(IllegalStateException("Unable to create $albumName gallery folder."))
+                }
+                val outFile = File(artspaceDir, fileName)
+                FileOutputStream(outFile).use { it.write(outputBytes) }
+                MediaScannerConnection.scanFile(
+                    context.applicationContext,
+                    arrayOf(outFile.absolutePath),
+                    arrayOf(mimeType),
+                    null
+                )
             }
 
-            Result.success(if (isVideo) "Saved to Movies/Artspace" else "Saved to Pictures/Artspace")
+            Result.success("Saved successfully")
         } catch (e: Exception) {
             Result.failure(e)
         }

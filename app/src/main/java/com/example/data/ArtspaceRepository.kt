@@ -12,12 +12,14 @@ import com.example.model.BlockedUser
 import com.example.model.ContentReport
 import com.example.model.HashtagHelper
 import com.example.model.LeaderboardEntry
+import com.example.model.NotificationTtlPolicy
 import com.example.model.PublicProfile
 import com.example.model.ReportReason
 import com.example.model.SavedArtwork
 import com.example.model.SavedCollection
 import com.example.model.TrakerEntry
 import com.example.model.TrakingEntry
+import com.example.model.UserNotification
 import com.example.model.UserProfile
 import com.example.model.WeeklyPeriodUtil
 import com.google.firebase.Firebase
@@ -218,6 +220,18 @@ class ArtspaceRepository(
             }
             .catch { error ->
                 logIfFirestoreError(error, OperationType.LIST, "users/$userId/traking", userId)
+                throw error
+            }
+
+    fun observeNotifications(userId: String): Flow<List<UserNotification>> =
+        db.collection("users").document(userId).collection("notifications")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(UserNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { NotificationTtlPolicy.effectiveCreatedAtMs(it) }
+            }
+            .catch { error ->
+                logIfFirestoreError(error, OperationType.LIST, "users/$userId/notifications", userId)
                 throw error
             }
 
@@ -1323,6 +1337,9 @@ class ArtspaceRepository(
             val myTraking = db.collection("users").document(uid).collection("traking").get().await()
             for (doc in myTraking.documents) doc.reference.delete().await()
 
+            val notifications = db.collection("users").document(uid).collection("notifications").get().await()
+            for (doc in notifications.documents) doc.reference.delete().await()
+
             try {
                 db.collection("public_profiles").document(uid).delete().await()
             } catch (_: Exception) {
@@ -1683,6 +1700,170 @@ class ArtspaceRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Per-User Notification Inbox (3-Day Auto-Expiration) ---
+
+    suspend fun saveNotification(notification: UserNotification): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/notifications"
+        return try {
+            val uid = requireUserId()
+            val safeId = notification.id
+                .trim()
+                .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                .take(128)
+                .ifEmpty { "notif_${System.currentTimeMillis()}" }
+            path = "users/$uid/notifications/$safeId"
+            val docRef = db.collection("users").document(uid).collection("notifications").document(safeId)
+            if (docRef.get().await().exists()) {
+                return Result.success(Unit)
+            }
+
+            val createdMs = notification.createdAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+            val expiresMs = notification.expiresAtMs.takeIf { it > createdMs }
+                ?: (createdMs + NotificationTtlPolicy.THREE_DAYS_MS)
+            val safeType = when (notification.type) {
+                NotificationTtlPolicy.TYPE_FOLLOWING_POST,
+                NotificationTtlPolicy.TYPE_REMINDER,
+                NotificationTtlPolicy.TYPE_SYSTEM -> notification.type
+                else -> NotificationTtlPolicy.TYPE_SYSTEM
+            }
+            val safeTitle = notification.title.trim().ifBlank { "Artspace update" }.take(100)
+            val safeBody = notification.body.trim().ifBlank { "Open Artspace to view." }.take(240)
+            val safeCreatorAvatar = notification.creatorAvatarUrl.trim()
+                .takeIf { ImageMediaHelper.isValidAvatarValue(it) }
+                .orEmpty()
+            val safeImageUrl = notification.artworkImageUrl.trim().take(1000)
+                .let { if (it.startsWith("https://") || it.startsWith("http://")) it else "" }
+            val safeThumb = notification.artworkThumbnailBase64.trim()
+                .takeIf { it.isNotEmpty() && it.length <= 160000 }
+                .orEmpty()
+
+            val payload = buildMap<String, Any> {
+                put("userId", uid)
+                put("type", safeType)
+                put("title", safeTitle)
+                put("body", safeBody)
+                if (notification.creatorId.isNotBlank()) {
+                    put("creatorId", notification.creatorId.trim().take(128))
+                }
+                if (notification.creatorUsername.isNotBlank()) {
+                    put("creatorUsername", notification.creatorUsername.trim().take(40))
+                }
+                if (safeCreatorAvatar.isNotEmpty()) {
+                    put("creatorAvatarUrl", safeCreatorAvatar)
+                }
+                if (notification.artworkId.isNotBlank()) {
+                    put("artworkId", notification.artworkId.trim().take(128))
+                }
+                if (notification.artworkTitle.isNotBlank()) {
+                    put("artworkTitle", notification.artworkTitle.trim().take(80))
+                }
+                if (safeThumb.isNotEmpty()) {
+                    put("artworkThumbnailBase64", safeThumb)
+                }
+                if (safeImageUrl.isNotEmpty()) {
+                    put("artworkImageUrl", safeImageUrl)
+                }
+                put("read", notification.read)
+                put("createdAtMs", createdMs)
+                put("expiresAtMs", expiresMs)
+                put("createdAt", FieldValue.serverTimestamp())
+            }
+            docRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markNotificationRead(notificationId: String, read: Boolean = true): Result<Unit> {
+        if (notificationId.isBlank()) return Result.success(Unit)
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/notifications/$notificationId"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/notifications/$notificationId"
+            db.collection("users").document(uid).collection("notifications")
+                .document(notificationId)
+                .update("read", read)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markAllNotificationsRead(notificationIds: List<String>): Result<Unit> {
+        val ids = notificationIds.filter { it.isNotBlank() }.distinct()
+        if (ids.isEmpty()) return Result.success(Unit)
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/notifications"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/notifications"
+            ids.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { id ->
+                    val ref = db.collection("users").document(uid).collection("notifications").document(id)
+                    batch.update(ref, "read", true)
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteNotification(notificationId: String): Result<Unit> {
+        if (notificationId.isBlank()) return Result.success(Unit)
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/notifications/$notificationId"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/notifications/$notificationId"
+            db.collection("users").document(uid).collection("notifications")
+                .document(notificationId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteNotifications(notificationIds: List<String>): Result<Unit> {
+        val ids = notificationIds.filter { it.isNotBlank() }.distinct()
+        if (ids.isEmpty()) return Result.success(Unit)
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/notifications"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/notifications"
+            ids.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { id ->
+                    val ref = db.collection("users").document(uid).collection("notifications").document(id)
+                    batch.delete(ref)
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

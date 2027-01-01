@@ -31,9 +31,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.MusicOff
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -63,6 +66,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
@@ -77,6 +81,7 @@ import com.example.ui.components.ArtworkMasonryCard
 import com.example.ui.components.CategoryChipRow
 import com.example.ui.components.EmptyGalleryState
 import com.example.ui.components.LoadingGalleryState
+import com.example.ui.components.NativeAdMasonryCard
 import com.example.ui.components.SeasonPickerDialog
 import com.example.ui.components.SeasonalArtspaceHeading
 import com.example.ui.components.SoftPinkHomeAccent
@@ -94,6 +99,8 @@ fun HomeScreen(
     onToggleSave: (ArtworkItem) -> Unit,
     onOpenExplore: () -> Unit,
     onOpenLeaderboard: () -> Unit = {},
+    unreadNotificationCount: Int = 0,
+    onOpenNotifications: () -> Unit = {},
     trendingHashtagCategories: List<HashtagCategory> = emptyList(),
     seasonPreference: AppSeasonPreference = AppSeasonPreference.AUTO,
     isDarkTheme: Boolean = false,
@@ -107,6 +114,7 @@ fun HomeScreen(
     onShareArtwork: (ArtworkItem) -> Unit = {},
     onDownloadArtwork: (ArtworkItem) -> Unit = {},
     onReportArtwork: (ArtworkItem) -> Unit = {},
+    userInterests: Set<String> = emptySet(),
     modifier: Modifier = Modifier
 ) {
     var selectedCategory by remember { mutableStateOf<ArtCategory?>(null) }
@@ -200,11 +208,22 @@ fun HomeScreen(
                     )
                 }
                 is UiState.Success -> {
-                    val filtered = remember(feedState.data, selectedCategory, selectedHashtag) {
-                        feedState.data.filter { item ->
-                            val catOk = selectedCategory == null || item.category.equals(selectedCategory!!.label, true)
+                    val filtered = remember(feedState.data, selectedCategory, selectedHashtag, userInterests) {
+                        val base = feedState.data.filter { item ->
+                            val catOk = when {
+                                selectedCategory != null -> item.category.equals(selectedCategory!!.label, true)
+                                userInterests.isNotEmpty() -> userInterests.any { it.equals(item.category, true) }
+                                else -> true
+                            }
                             val tagOk = selectedHashtag == null || item.hashtags.any { it.equals(selectedHashtag, true) }
                             catOk && tagOk
+                        }
+                        if (base.isEmpty() && selectedCategory == null && userInterests.isNotEmpty()) {
+                            feedState.data.filter { item ->
+                                selectedHashtag == null || item.hashtags.any { it.equals(selectedHashtag, true) }
+                            }
+                        } else {
+                            base
                         }
                     }
 
@@ -240,66 +259,12 @@ fun HomeScreen(
                                 .fillMaxSize()
                                 .testTag("home_masonry_grid")
                         ) {
-                            if (todayCount > 0 || trendingHashtagCategories.isNotEmpty() || selectedCategory == null) {
+                            if (todayCount > 0 || selectedCategory == null) {
                                 item(key = "home_inline_highlights", span = StaggeredGridItemSpan.FullLine) {
                                     Column(
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier.padding(bottom = 2.dp)
                                     ) {
-                                        if (trendingHashtagCategories.isNotEmpty()) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .horizontalScroll(rememberScrollState()),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                trendingHashtagCategories.forEach { cat ->
-                                                    val isSelected = selectedHashtag.equals(cat.tag, ignoreCase = true)
-                                                    Row(
-                                                        modifier = Modifier
-                                                            .minimumInteractiveComponentSize()
-                                                            .artspaceGlassPill(
-                                                                shape = CircleShape,
-                                                                selected = isSelected,
-                                                                shadowElevation = if (isSelected) 8.dp else 4.dp
-                                                            )
-                                                            .clickable {
-                                                                com.example.audio.AppSoundManager.playClick()
-                                                                selectedHashtag = if (isSelected) null else cat.tag
-                                                                if (!isSelected) selectedCategory = null
-                                                                categorySwitchTick++
-                                                                onCategoryRefresh()
-                                                            }
-                                                            .padding(horizontal = 11.dp, vertical = 7.dp)
-                                                            .testTag("home_trending_category_${cat.tag}"),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.AutoMirrored.Outlined.TrendingUp,
-                                                            contentDescription = null,
-                                                            tint = LocalSymbolRed.current,
-                                                            modifier = Modifier.size(14.dp)
-                                                        )
-                                                        Text(
-                                                            text = "#${cat.label}",
-                                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                                            ),
-                                                            color = when {
-                                                                isSelected && isDarkTheme -> SoftPinkHomeAccent
-                                                                isSelected -> LocalSymbolRed.current
-                                                                isDarkTheme -> Color.White.copy(alpha = 0.92f)
-                                                                else -> Color(0xFF1C1C1C)
-                                                            },
-                                                            maxLines = 1
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -372,7 +337,55 @@ fun HomeScreen(
                                 }
                             }
 
-                            items(filtered, key = { it.id }) { artwork ->
+                            val leadPosts = filtered.take(3)
+                            val midPosts = filtered.drop(3).take(10)
+                            val tailPosts = filtered.drop(13)
+
+                            items(leadPosts, key = { it.id }) { artwork ->
+                                ArtworkMasonryCard(
+                                    artwork = artwork,
+                                    isSaved = artwork.id in savedIds,
+                                    showTodayBadge = HomeFeedOrdering.isUploadedToday(artwork, todayStartMs),
+                                    transparentControls = true,
+                                    photoCycleTick = autoCycleTick,
+                                    onClick = { onArtworkClick(artwork) },
+                                    onToggleSave = { onToggleSave(artwork) },
+                                    onShare = { onShareArtwork(artwork) },
+                                    onDownload = { onDownloadArtwork(artwork) },
+                                    onReport = { onReportArtwork(artwork) }
+                                )
+                            }
+                            if (filtered.size >= 3) {
+                                item(key = "home_native_ad_1") {
+                                    NativeAdMasonryCard(
+                                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
+                                        testTag = "home_native_ad_1"
+                                    )
+                                }
+                            }
+                            items(midPosts, key = { it.id }) { artwork ->
+                                ArtworkMasonryCard(
+                                    artwork = artwork,
+                                    isSaved = artwork.id in savedIds,
+                                    showTodayBadge = HomeFeedOrdering.isUploadedToday(artwork, todayStartMs),
+                                    transparentControls = true,
+                                    photoCycleTick = autoCycleTick,
+                                    onClick = { onArtworkClick(artwork) },
+                                    onToggleSave = { onToggleSave(artwork) },
+                                    onShare = { onShareArtwork(artwork) },
+                                    onDownload = { onDownloadArtwork(artwork) },
+                                    onReport = { onReportArtwork(artwork) }
+                                )
+                            }
+                            if (tailPosts.isNotEmpty()) {
+                                item(key = "home_native_ad_2") {
+                                    NativeAdMasonryCard(
+                                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
+                                        testTag = "home_native_ad_2"
+                                    )
+                                }
+                            }
+                            items(tailPosts, key = { it.id }) { artwork ->
                                 ArtworkMasonryCard(
                                     artwork = artwork,
                                     isSaved = artwork.id in savedIds,
@@ -423,9 +436,9 @@ fun HomeScreen(
                         season = activeSeason,
                         isDark = isDarkTheme,
                         baseTextStyle = if (isScrolled) {
-                            MaterialTheme.typography.headlineSmall
+                            MaterialTheme.typography.headlineSmall.copy(fontSize = 19.sp)
                         } else {
-                            MaterialTheme.typography.headlineLarge
+                            MaterialTheme.typography.headlineLarge.copy(fontSize = 23.sp)
                         },
                         showSubtitle = false,
                         vibrantMode = isScrolled,
@@ -494,6 +507,57 @@ fun HomeScreen(
                     IconButton(
                         onClick = {
                             com.example.audio.AppSoundManager.playClick()
+                            onOpenNotifications()
+                        },
+                        colors = IconButtonDefaults.iconButtonColors(
+                            containerColor = Color.Transparent,
+                            contentColor = when {
+                                unreadNotificationCount > 0 && isDarkTheme -> SoftPinkHomeAccent
+                                unreadNotificationCount > 0 -> LocalSymbolRed.current
+                                isDarkTheme -> Color.White
+                                else -> Color(0xFF1C1C1C)
+                            }
+                        ),
+                        modifier = Modifier.testTag("home_notifications_button")
+                    ) {
+                        Box(
+                            modifier = Modifier.size(28.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (unreadNotificationCount > 0) {
+                                    Icons.Filled.Notifications
+                                } else {
+                                    Icons.Outlined.Notifications
+                                },
+                                contentDescription = if (unreadNotificationCount > 0) {
+                                    "Notifications ($unreadNotificationCount unread)"
+                                } else {
+                                    "Notifications"
+                                }
+                            )
+                            if (unreadNotificationCount > 0) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = LocalSymbolRed.current,
+                                    modifier = Modifier.align(Alignment.TopEnd)
+                                ) {
+                                    Text(
+                                        text = if (unreadNotificationCount > 9) "9+" else unreadNotificationCount.toString(),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            com.example.audio.AppSoundManager.playClick()
                             onOpenExplore()
                         },
                         colors = IconButtonDefaults.iconButtonColors(
@@ -519,7 +583,16 @@ fun HomeScreen(
                     selectedCategory = selectedCategory,
                     onSelectCategory = { nextCategory ->
                         selectedCategory = nextCategory
-                        if (nextCategory != null) selectedHashtag = null
+                        selectedHashtag = null
+                        categorySwitchTick++
+                        onCategoryRefresh()
+                    },
+                    extraTags = trendingHashtagCategories,
+                    selectedTag = selectedHashtag,
+                    onSelectTag = { tag ->
+                        val isSame = selectedHashtag.equals(tag, ignoreCase = true)
+                        selectedHashtag = if (isSame) null else tag
+                        if (!isSame) selectedCategory = null
                         categorySwitchTick++
                         onCategoryRefresh()
                     },

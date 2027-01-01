@@ -720,8 +720,18 @@ fun CategoryChipRow(
     onSelectCategory: (ArtCategory?) -> Unit,
     includeAll: Boolean = true,
     transparentStyle: Boolean = false,
+    extraTags: List<com.example.model.HashtagCategory> = emptyList(),
+    selectedTag: String? = null,
+    onSelectTag: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val normalizedCategoryLabels = remember {
+        ArtCategory.entries.map { it.label.replace(" ", "").lowercase() }.toSet()
+    }
+    val uniqueExtraTags = remember(extraTags, normalizedCategoryLabels) {
+        extraTags.filter { it.label.replace(" ", "").lowercase() !in normalizedCategoryLabels }
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -731,7 +741,7 @@ fun CategoryChipRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (includeAll) {
-            val isAllSelected = selectedCategory == null
+            val isAllSelected = selectedCategory == null && selectedTag == null
             if (transparentStyle) {
                 GlassChipButton(
                     label = "All",
@@ -808,6 +818,49 @@ fun CategoryChipRow(
                     ),
                     modifier = Modifier.testTag("category_chip_${category.name.lowercase()}")
                 )
+            }
+        }
+        if (onSelectTag != null) {
+            uniqueExtraTags.forEach { tagCategory ->
+                val isSelected = selectedTag.equals(tagCategory.tag, ignoreCase = true)
+                val cleanLabel = tagCategory.label.removePrefix("#")
+                if (transparentStyle) {
+                    GlassChipButton(
+                        label = cleanLabel,
+                        selected = isSelected,
+                        onClick = { onSelectTag(tagCategory.tag) },
+                        modifier = Modifier.testTag("category_chip_tag_${tagCategory.tag}")
+                    )
+                } else {
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onSelectTag(tagCategory.tag) },
+                        label = {
+                            Text(
+                                text = cleanLabel,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            )
+                        },
+                        shape = RoundedCornerShape(50),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            labelColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+                            selectedBorderColor = MaterialTheme.colorScheme.secondary,
+                            borderWidth = 1.dp,
+                            selectedBorderWidth = 1.dp
+                        ),
+                        modifier = Modifier.testTag("category_chip_tag_${tagCategory.tag}")
+                    )
+                }
             }
         }
     }

@@ -93,6 +93,7 @@ import androidx.navigation.navArgument
 import com.example.audio.AppSoundManager
 import com.example.audio.BackgroundMusicManager
 import com.example.data.AppAccentPalette
+import com.example.data.AppIconManager
 import com.example.data.AppSeasonPreference
 import com.example.data.AppThemeMode
 import com.example.data.ArtspaceRepository
@@ -106,6 +107,8 @@ import com.example.data.ViewHistoryStore
 import com.example.data.onGoogleSignInClicked
 import com.example.data.signOutUser
 import com.example.model.ArtworkItem
+import com.example.ads.ArtspaceAdManager
+import com.example.model.AgeSafetyPolicy
 import com.example.model.RelatedArtworkFinder
 import com.example.model.UiState
 import com.example.model.WeeklyPeriodUtil
@@ -116,8 +119,10 @@ import com.example.ui.components.FloatingGlassNavBar
 import com.example.ui.components.FloatingNavItem
 import com.example.ui.components.MatureWarningDialog
 import com.example.ui.components.ReportArtworkDialog
+import com.example.ui.components.SavedSuccessPopup
 import com.example.ui.components.SoftPinkHomeAccent
 import com.example.ui.components.WelcomeAssistantDialog
+import com.example.ui.components.InterestSelectionDialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -127,6 +132,7 @@ import com.example.ui.screens.CreatorProfileScreen
 import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LeaderboardScreen
+import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SavedScreen
 import com.example.ui.screens.SettingsSafetyScreen
@@ -152,6 +158,7 @@ private object ArtspaceRoutes {
     const val PROFILE = "profile"
     const val SETTINGS = "settings"
     const val LEADERBOARD = "leaderboard"
+    const val NOTIFICATIONS = "notifications"
     const val DETAIL = "artwork/{artworkId}"
     const val CREATOR = "creator/{creatorId}"
 
@@ -174,13 +181,18 @@ private enum class BottomTab(
 
 class MainActivity : ComponentActivity() {
     private val pendingDeepLinkArtworkId = androidx.compose.runtime.mutableStateOf<String?>(null)
+    private val pendingOpenNotifications = androidx.compose.runtime.mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         com.example.data.configureAppCheck(this, intent)
         pendingDeepLinkArtworkId.value = ShareLinkHelper.parseArtworkId(intent)
+        if (intent.getBooleanExtra(ArtspaceNotificationManager.EXTRA_OPEN_NOTIFICATIONS, false)) {
+            pendingOpenNotifications.value = true
+        }
         ThemePreferences.init(applicationContext)
         ThemePreferences.loadSeasonPreference(applicationContext)
+        AppIconManager.init(applicationContext)
         AppSoundManager.init(applicationContext)
         BackgroundMusicManager.init(applicationContext)
         ArtspaceNotificationManager.init(applicationContext)
@@ -212,7 +224,9 @@ class MainActivity : ComponentActivity() {
                     isDarkTheme = isDark,
                     seasonPreference = seasonPreference,
                     pendingDeepLinkArtworkId = deepLinkArtworkId,
+                    pendingOpenNotifications = pendingOpenNotifications.value,
                     onConsumeDeepLink = { pendingDeepLinkArtworkId.value = null },
+                    onConsumeOpenNotifications = { pendingOpenNotifications.value = false },
                     onThemeModeChange = { mode ->
                         ThemePreferences.setThemeMode(applicationContext, mode)
                     },
@@ -235,6 +249,9 @@ class MainActivity : ComponentActivity() {
         }
         ShareLinkHelper.parseArtworkId(intent)?.let { artworkId ->
             pendingDeepLinkArtworkId.value = artworkId
+        }
+        if (intent.getBooleanExtra(ArtspaceNotificationManager.EXTRA_OPEN_NOTIFICATIONS, false)) {
+            pendingOpenNotifications.value = true
         }
     }
 
@@ -264,7 +281,9 @@ private fun ArtspaceAppRoot(
     isDarkTheme: Boolean,
     seasonPreference: AppSeasonPreference,
     pendingDeepLinkArtworkId: String?,
+    pendingOpenNotifications: Boolean,
     onConsumeDeepLink: () -> Unit,
+    onConsumeOpenNotifications: () -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onAccentPaletteChange: (AppAccentPalette) -> Unit,
     onSeasonPreferenceChange: (AppSeasonPreference) -> Unit
@@ -290,6 +309,16 @@ private fun ArtspaceAppRoot(
     var deletedReasonBanner by remember { mutableStateOf<String?>(null) }
     val isGuestActive by guestStore.isGuestActive.collectAsStateWithLifecycle()
 
+    val userForAudio = currentUser
+    val activeAudioUserId = when {
+        userForAudio != null -> userForAudio.uid
+        isGuestActive -> GuestLocalStore.GUEST_USER_ID
+        else -> null
+    }
+    LaunchedEffect(activeAudioUserId) {
+        BackgroundMusicManager.setActiveUser(context, activeAudioUserId)
+    }
+
     LaunchedEffect(currentUser?.uid, currentUser?.email) {
         val signedIn = currentUser ?: return@LaunchedEffect
         val email = signedIn.email.orEmpty()
@@ -310,6 +339,7 @@ private fun ArtspaceAppRoot(
             MatureEnforcement.recordLocalBan(context, email)
             deletedReasonBanner = "This Google account is permanently banned due to repeated unflagged 18+ content violations."
             AppSoundManager.playDenied()
+            BackgroundMusicManager.setActiveUser(context, null)
             signOutUser(CredentialManager.create(context), scope)
             currentUser = null
         }
@@ -321,6 +351,8 @@ private fun ArtspaceAppRoot(
             currentUser = state.currentUser
             if (state.currentUser != null) {
                 guestStore.endGuestSession()
+            } else if (!guestStore.isGuestActive.value) {
+                BackgroundMusicManager.setActiveUser(context, null)
             }
         }
         firebaseAuth.addAuthStateListener(listener)
@@ -368,7 +400,8 @@ private fun ArtspaceAppRoot(
                                 currentUserId = user.uid,
                                 authDisplayName = user.displayName,
                                 authEmail = user.email,
-                                authPhotoUrl = user.photoUrl?.toString()
+                                authPhotoUrl = user.photoUrl?.toString(),
+                                appContext = app
                             )
                         }
                     }
@@ -381,7 +414,9 @@ private fun ArtspaceAppRoot(
                     isDarkTheme = isDarkTheme,
                     seasonPreference = seasonPreference,
                     pendingDeepLinkArtworkId = pendingDeepLinkArtworkId,
+                    pendingOpenNotifications = pendingOpenNotifications,
                     onConsumeDeepLink = onConsumeDeepLink,
+                    onConsumeOpenNotifications = onConsumeOpenNotifications,
                     onThemeModeChange = onThemeModeChange,
                     onAccentPaletteChange = onAccentPaletteChange,
                     onSeasonPreferenceChange = onSeasonPreferenceChange,
@@ -409,7 +444,8 @@ private fun ArtspaceAppRoot(
                                 currentUserId = GuestLocalStore.GUEST_USER_ID,
                                 authDisplayName = "Guest Artist",
                                 authEmail = null,
-                                authPhotoUrl = null
+                                authPhotoUrl = null,
+                                appContext = context.applicationContext
                             )
                         }
                     }
@@ -422,11 +458,16 @@ private fun ArtspaceAppRoot(
                     isDarkTheme = isDarkTheme,
                     seasonPreference = seasonPreference,
                     pendingDeepLinkArtworkId = pendingDeepLinkArtworkId,
+                    pendingOpenNotifications = pendingOpenNotifications,
                     onConsumeDeepLink = onConsumeDeepLink,
+                    onConsumeOpenNotifications = onConsumeOpenNotifications,
                     onThemeModeChange = onThemeModeChange,
                     onAccentPaletteChange = onAccentPaletteChange,
                     onSeasonPreferenceChange = onSeasonPreferenceChange,
-                    onExitGuest = { guestStore.endGuestSession() },
+                    onExitGuest = {
+                        BackgroundMusicManager.setActiveUser(context, null)
+                        guestStore.endGuestSession()
+                    },
                     onAccountDeletedForCopyright = {
                         deletedReasonBanner = "Your guest account and data were deleted after repeated copyright violations."
                     },
@@ -463,7 +504,9 @@ private fun ArtspaceShell(
     isDarkTheme: Boolean,
     seasonPreference: AppSeasonPreference,
     pendingDeepLinkArtworkId: String?,
+    pendingOpenNotifications: Boolean,
     onConsumeDeepLink: () -> Unit,
+    onConsumeOpenNotifications: () -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onAccentPaletteChange: (AppAccentPalette) -> Unit,
     onSeasonPreferenceChange: (AppSeasonPreference) -> Unit,
@@ -508,17 +551,26 @@ private fun ArtspaceShell(
     val myTrakers by viewModel.myTrakers.collectAsStateWithLifecycle()
     val myTraking by viewModel.myTraking.collectAsStateWithLifecycle()
     val myTrakingIds by viewModel.myTrakingIds.collectAsStateWithLifecycle()
+    val notifications by viewModel.notifications.collectAsStateWithLifecycle()
+    val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsStateWithLifecycle()
     val isCheckingGoogleAge by viewModel.isCheckingGoogleAge.collectAsStateWithLifecycle()
     val googleAgeCheckMessage by viewModel.googleAgeCheckMessage.collectAsStateWithLifecycle()
     val isNewAccountCreated by viewModel.isNewAccountCreated.collectAsStateWithLifecycle()
 
+    val userInterests by viewModel.userInterests.collectAsStateWithLifecycle()
     var showWelcomeAssistant by remember(viewModel.currentUserId) { mutableStateOf(false) }
+    var showInterestSelection by remember(viewModel.currentUserId) { mutableStateOf(false) }
 
     LaunchedEffect(viewModel.currentUserId, viewModel.isGuestMode, isNewAccountCreated) {
         val userId = viewModel.currentUserId
-        if (OnboardingPreferences.hasSeenWelcomeAssistant(context, userId)) return@LaunchedEffect
-        if (viewModel.isGuestMode || isNewAccountCreated == true) {
+        viewModel.loadUserInterests(context, userId)
+        val seenWelcome = OnboardingPreferences.hasSeenWelcomeAssistant(context, userId)
+        val completedInterests = OnboardingPreferences.hasCompletedInterestSelection(context, userId)
+
+        if (!seenWelcome && (viewModel.isGuestMode || isNewAccountCreated == true)) {
             showWelcomeAssistant = true
+        } else if (seenWelcome && !completedInterests && (viewModel.isGuestMode || isNewAccountCreated == true)) {
+            showInterestSelection = true
         }
     }
 
@@ -551,7 +603,13 @@ private fun ArtspaceShell(
         }
     }
 
+    LaunchedEffect(Unit) {
+        ArtspaceAdManager.initialize(context, familyModeEnforced = true)
+    }
+
     LaunchedEffect(userProfileState) {
+        val profile = (userProfileState as? UiState.Success)?.data
+        ArtspaceAdManager.updateAudienceSafety(AgeSafetyPolicy.isFamilyModeEnforced(profile))
         if (userProfileState is UiState.Success) {
             context.findActivity()?.let { activity ->
                 viewModel.tryAutoGoogleAgeCheckOnce(activity)
@@ -610,6 +668,15 @@ private fun ArtspaceShell(
         }
     }
 
+    var showSavedPopup by remember { mutableStateOf(false) }
+    var savedPopupToken by remember { mutableStateOf(0L) }
+    LaunchedEffect(viewModel) {
+        viewModel.savedPopupEvents.collect { token ->
+            savedPopupToken = token
+            showSavedPopup = true
+        }
+    }
+
     // Open shared post deep link once the gallery catalog/feed is loaded
     LaunchedEffect(pendingDeepLinkArtworkId, feedState) {
         val targetId = pendingDeepLinkArtworkId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
@@ -624,6 +691,16 @@ private fun ArtspaceShell(
         } else {
             onConsumeDeepLink()
             snackbarHostState.showSnackbar("That shared post is unavailable or private.")
+        }
+    }
+
+    // Open Notification Place inbox from push intent
+    LaunchedEffect(pendingOpenNotifications) {
+        if (pendingOpenNotifications) {
+            onConsumeOpenNotifications()
+            navController.navigate(ArtspaceRoutes.NOTIFICATIONS) {
+                launchSingleTop = true
+            }
         }
     }
 
@@ -761,6 +838,11 @@ private fun ArtspaceShell(
                                     AppSoundManager.playClick()
                                     navController.navigate(ArtspaceRoutes.LEADERBOARD)
                                 },
+                                unreadNotificationCount = unreadNotificationCount,
+                                onOpenNotifications = {
+                                    AppSoundManager.playClick()
+                                    navController.navigate(ArtspaceRoutes.NOTIFICATIONS)
+                                },
                                 trendingHashtagCategories = trendingHashtagCategories,
                                 seasonPreference = seasonPreference,
                                 isDarkTheme = isDarkTheme,
@@ -777,7 +859,8 @@ private fun ArtspaceShell(
                                 onCategoryRefresh = { viewModel.refreshHomeFeed(silent = true) },
                                 onShareArtwork = { viewModel.shareArtwork(context, it) },
                                 onDownloadArtwork = { viewModel.downloadArtwork(context, it) },
-                                onReportArtwork = { pendingReportArtwork = it }
+                                onReportArtwork = { pendingReportArtwork = it },
+                                userInterests = userInterests
                             )
                         }
 
@@ -804,7 +887,8 @@ private fun ArtspaceShell(
                                 onToggleSave = { viewModel.toggleSave(it) },
                                 onShareArtwork = { viewModel.shareArtwork(context, it) },
                                 onDownloadArtwork = { viewModel.downloadArtwork(context, it) },
-                                onReportArtwork = { pendingReportArtwork = it }
+                                onReportArtwork = { pendingReportArtwork = it },
+                                userInterests = userInterests
                             )
                         }
 
@@ -942,6 +1026,7 @@ private fun ArtspaceShell(
 
                                 LaunchedEffect(artwork.id) {
                                     viewModel.recordArtworkView(artwork.id)
+                                    ArtspaceAdManager.onArtworkOpened(context.findActivity())
                                 }
 
                                 ArtworkDetailScreen(
@@ -1133,6 +1218,38 @@ private fun ArtspaceShell(
                             )
                         }
 
+                        composable(ArtspaceRoutes.NOTIFICATIONS) {
+                            NotificationsScreen(
+                                notifications = notifications,
+                                unreadCount = unreadNotificationCount,
+                                trakingCount = myTraking.size,
+                                onBack = {
+                                    AppSoundManager.playCancel()
+                                    navController.popBackStack()
+                                },
+                                onNotificationClick = { item ->
+                                    viewModel.markNotificationRead(item.id)
+                                    if (item.artworkId.isNotBlank()) {
+                                        navController.navigate(ArtspaceRoutes.detail(item.artworkId)) {
+                                            launchSingleTop = true
+                                        }
+                                    } else if (item.creatorId.isNotBlank()) {
+                                        if (item.creatorId == viewModel.currentUserId) {
+                                            navigateToTab(ArtspaceRoutes.PROFILE)
+                                        } else {
+                                            navController.navigate(ArtspaceRoutes.creator(item.creatorId)) {
+                                                launchSingleTop = true
+                                            }
+                                        }
+                                    }
+                                },
+                                onMarkAllRead = { viewModel.markAllNotificationsRead() },
+                                onDeleteNotification = { id -> viewModel.deleteNotification(id) },
+                                onClearAll = { viewModel.clearAllNotifications() },
+                                onExploreCreators = { navigateToTab(ArtspaceRoutes.EXPLORE) }
+                            )
+                        }
+
                         composable(ArtspaceRoutes.SETTINGS) {
                             val profile = (userProfileState as? UiState.Success)?.data
                             val soundEnabled by AppSoundManager.soundEnabled.collectAsStateWithLifecycle()
@@ -1164,12 +1281,26 @@ private fun ArtspaceShell(
                             val notificationInterval by ArtspaceNotificationManager.interval.collectAsStateWithLifecycle()
                             val quietHoursEnabled by ArtspaceNotificationManager.quietHoursEnabled.collectAsStateWithLifecycle()
                             val lastNotificationAtMs by ArtspaceNotificationManager.lastSentAtMs.collectAsStateWithLifecycle()
+                            val selectedAppIcon by AppIconManager.selectedIcon.collectAsStateWithLifecycle()
                             SettingsSafetyScreen(
                                 profile = profile,
                                 themeMode = themeMode,
                                 onThemeModeChange = onThemeModeChange,
                                 accentPalette = accentPalette,
                                 onAccentPaletteChange = onAccentPaletteChange,
+                                selectedAppIcon = selectedAppIcon,
+                                onSelectAppIcon = { option ->
+                                    val changed = AppIconManager.selectIcon(context, option)
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            if (changed) {
+                                                "App icon changed to ${option.label}"
+                                            } else {
+                                                "Saved ${option.label} icon preference"
+                                            }
+                                        )
+                                    }
+                                },
                                 seasonPreference = seasonPreference,
                                 isDarkTheme = isDarkTheme,
                                 onSeasonPreferenceChange = onSeasonPreferenceChange,
@@ -1207,6 +1338,11 @@ private fun ArtspaceShell(
                                 notificationInterval = notificationInterval,
                                 quietHoursEnabled = quietHoursEnabled,
                                 lastNotificationAtMs = lastNotificationAtMs,
+                                unreadNotificationCount = unreadNotificationCount,
+                                onOpenNotifications = {
+                                    AppSoundManager.playClick()
+                                    navController.navigate(ArtspaceRoutes.NOTIFICATIONS)
+                                },
                                 onToggleNotifications = { enabled ->
                                     ArtspaceNotificationManager.setEnabled(context, enabled)
                                     if (enabled) {
@@ -1291,8 +1427,14 @@ private fun ArtspaceShell(
                                     AppSoundManager.playClick()
                                     showWelcomeAssistant = true
                                 },
+                                selectedInterests = userInterests,
+                                onEditInterests = {
+                                    AppSoundManager.playClick()
+                                    showInterestSelection = true
+                                },
                                 onSignOut = {
                                     AppSoundManager.playCancel()
+                                    BackgroundMusicManager.setActiveUser(context, null)
                                     if (viewModel.isGuestMode) {
                                         onExitGuest()
                                     } else {
@@ -1303,6 +1445,8 @@ private fun ArtspaceShell(
                                     val deletedUserId = viewModel.currentUserId
                                     viewModel.deleteAccount {
                                         OnboardingPreferences.clearWelcomeAssistantSeen(context, deletedUserId)
+                                        BackgroundMusicManager.clearUserMusicData(context, deletedUserId)
+                                        BackgroundMusicManager.setActiveUser(context, null)
                                         if (viewModel.isGuestMode) {
                                             onExitGuest()
                                         } else {
@@ -1343,6 +1487,19 @@ private fun ArtspaceShell(
                 onDismiss = {
                     OnboardingPreferences.markWelcomeAssistantSeen(context, viewModel.currentUserId)
                     showWelcomeAssistant = false
+                    if (!OnboardingPreferences.hasCompletedInterestSelection(context, viewModel.currentUserId)) {
+                        showInterestSelection = true
+                    }
+                }
+            )
+        }
+
+        if (showInterestSelection) {
+            InterestSelectionDialog(
+                initialSelected = userInterests,
+                onDismiss = { selected ->
+                    viewModel.saveUserInterests(context, viewModel.currentUserId, selected)
+                    showInterestSelection = false
                 }
             )
         }
@@ -1353,7 +1510,10 @@ private fun ArtspaceShell(
                 onDismiss = { viewModel.dismissCopyrightWarning() },
                 onConfirmAccountDeleted = {
                     viewModel.dismissCopyrightWarning()
+                    val deletedUserId = viewModel.currentUserId
                     viewModel.deleteAccount {
+                        BackgroundMusicManager.clearUserMusicData(context, deletedUserId)
+                        BackgroundMusicManager.setActiveUser(context, null)
                         onAccountDeletedForCopyright()
                         if (viewModel.isGuestMode) {
                             onExitGuest()
@@ -1387,7 +1547,10 @@ private fun ArtspaceShell(
                         if (!viewModel.isGuestMode && bannedEmail.isNotBlank()) {
                             viewModel.banCurrentUserAccount(warning.reason)
                         }
+                        val deletedUserId = viewModel.currentUserId
                         viewModel.deleteAccount {
+                            BackgroundMusicManager.clearUserMusicData(context, deletedUserId)
+                            BackgroundMusicManager.setActiveUser(context, null)
                             onAccountDeletedForMature()
                             if (viewModel.isGuestMode) {
                                 onExitGuest()
@@ -1425,6 +1588,16 @@ private fun ArtspaceShell(
                 onSelect = { navigateToTab(it) }
             )
         }
+
+        SavedSuccessPopup(
+            visible = showSavedPopup,
+            eventToken = savedPopupToken,
+            onDismiss = { showSavedPopup = false },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = if (showFloatingPill) 88.dp else 28.dp)
+        )
     }
 }
 

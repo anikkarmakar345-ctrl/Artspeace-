@@ -110,6 +110,109 @@ data class TrakingEntry(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class UserNotification(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val type: String = NotificationTtlPolicy.TYPE_FOLLOWING_POST,
+    val title: String = "",
+    val body: String = "",
+    val creatorId: String = "",
+    val creatorUsername: String = "",
+    val creatorAvatarUrl: String = "",
+    val artworkId: String = "",
+    val artworkTitle: String = "",
+    val artworkThumbnailBase64: String = "",
+    val artworkImageUrl: String = "",
+    val read: Boolean = false,
+    val createdAtMs: Long = 0L,
+    val expiresAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+/**
+ * Shared 3-day notification retention policy used by Notification Place,
+ * Firestore repository, GuestLocalStore, and background workers.
+ */
+object NotificationTtlPolicy {
+    const val THREE_DAYS_MS: Long = 3L * 24L * 60L * 60L * 1000L
+    const val TYPE_FOLLOWING_POST: String = "following_post"
+    const val TYPE_REMINDER: String = "reminder"
+    const val TYPE_SYSTEM: String = "system"
+
+    fun followingPostNotificationId(artworkId: String): String {
+        val clean = artworkId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").take(120)
+        return "post_${clean.ifEmpty { "item" }}"
+    }
+
+    fun effectiveCreatedAtMs(
+        notification: UserNotification,
+        fallbackMs: Long = System.currentTimeMillis()
+    ): Long {
+        if (notification.createdAtMs > 0L) return notification.createdAtMs
+        return notification.createdAt?.toDate()?.time ?: fallbackMs
+    }
+
+    fun effectiveExpiresAtMs(notification: UserNotification): Long {
+        val created = effectiveCreatedAtMs(notification, 0L)
+        if (notification.expiresAtMs > created && notification.expiresAtMs > 0L) {
+            return notification.expiresAtMs
+        }
+        return if (created > 0L) created + THREE_DAYS_MS else 0L
+    }
+
+    fun isExpired(
+        notification: UserNotification,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val expiresAt = effectiveExpiresAtMs(notification)
+        if (expiresAt <= 0L) return true
+        return nowMs >= expiresAt
+    }
+
+    fun remainingMs(
+        notification: UserNotification,
+        nowMs: Long = System.currentTimeMillis()
+    ): Long = (effectiveExpiresAtMs(notification) - nowMs).coerceAtLeast(0L)
+
+    fun formatRemainingLabel(
+        notification: UserNotification,
+        nowMs: Long = System.currentTimeMillis()
+    ): String {
+        val remaining = remainingMs(notification, nowMs)
+        if (remaining <= 0L) return "Expired"
+        val totalMinutes = remaining / 60_000L
+        val totalHours = totalMinutes / 60L
+        val days = totalHours / 24L
+        val remHours = totalHours % 24L
+        return when {
+            days >= 1L && remHours > 0L -> "${days}d ${remHours}h left"
+            days >= 1L -> "${days}d left"
+            totalHours >= 1L -> "${totalHours}h left"
+            totalMinutes >= 1L -> "${totalMinutes}m left"
+            else -> "< 1m left"
+        }
+    }
+
+    fun formatReceivedAgoLabel(
+        createdAtMs: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): String {
+        if (createdAtMs <= 0L) return "Just now"
+        val elapsed = (nowMs - createdAtMs).coerceAtLeast(0L)
+        val minutes = elapsed / 60_000L
+        val hours = minutes / 60L
+        val days = hours / 24L
+        return when {
+            minutes < 1L -> "Just now"
+            minutes < 60L -> "${minutes}m ago"
+            hours < 24L -> "${hours}h ago"
+            else -> "${days}d ago"
+        }
+    }
+}
+
 /**
  * Shared age-verification and Family Mode policy used across UI, ViewModel, Repository,
  * and GuestLocalStore to stay 1:1 with Firestore security rules.

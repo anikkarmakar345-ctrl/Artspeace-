@@ -235,6 +235,29 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "targetUserId", "targetUsername", "createdAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Owner-only notification inbox entry with 3-day automatic expiration.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "type": { "type": "string", "enum": ["following_post", "reminder", "system"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "creatorId": { "type": "string" },
+        "creatorUsername": { "type": "string" },
+        "creatorAvatarUrl": { "type": "string" },
+        "artworkId": { "type": "string" },
+        "artworkTitle": { "type": "string" },
+        "artworkThumbnailBase64": { "type": "string" },
+        "artworkImageUrl": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAtMs": { "type": "integer" },
+        "expiresAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "title", "body", "read", "createdAtMs", "expiresAtMs", "createdAt"]
     }
   },
   "firestore": {
@@ -289,6 +312,10 @@
     "/users/{userId}/traking/{targetUserId}": {
       "schema": { "$ref": "#/entities/TrakingEntry" },
       "description": "Owner-only list of creators this user is Traking."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Owner-only notification inbox items that automatically disappear after 3 days."
     }
   }
 }

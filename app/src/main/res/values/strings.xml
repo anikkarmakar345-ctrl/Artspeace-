@@ -33,5 +33,7 @@
     <string name="pull_to_refresh_hint">Pull down to refresh</string>
     <string name="notification_channel_name">Artspace Reminders</string>
     <string name="notification_channel_desc">Periodic reminders to explore fresh artworks and share your creations.</string>
+    <string name="notification_following_channel_name">Followed Creators</string>
+    <string name="notification_following_channel_desc">Alerts when creators you follow share new posts.</string>
     <string name="notifications_section">Notifications</string>
 </resources>

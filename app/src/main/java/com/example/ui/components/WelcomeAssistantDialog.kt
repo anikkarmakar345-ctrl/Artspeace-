@@ -101,7 +101,7 @@ fun WelcomeAssistantDialog(
             AssistantGuideStep(
                 tabLabel = "Explore",
                 title = "Discover & Collect Art",
-                subtitle = "Artspace is 100% free with zero ads, fees, or subscriptions.",
+                subtitle = "Artspace is 100% free to discover, collect, and share your creative work.",
                 icon = Icons.Outlined.Explore,
                 highlights = listOf(
                     "Pick any category on Home to instantly refresh and discover new art.",

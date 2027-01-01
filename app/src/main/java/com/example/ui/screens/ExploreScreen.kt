@@ -56,10 +56,12 @@ import com.example.audio.AppSoundManager
 import com.example.model.ArtworkItem
 import com.example.model.HashtagHelper
 import com.example.model.UiState
+import com.example.ui.components.AdBannerCard
 import com.example.ui.components.ArtworkMasonryCard
 import com.example.ui.components.ArtspaceSearchBar
 import com.example.ui.components.EmptyGalleryState
 import com.example.ui.components.LoadingGalleryState
+import com.example.ui.components.NativeAdMasonryCard
 
 @Composable
 fun ExploreScreen(
@@ -78,6 +80,7 @@ fun ExploreScreen(
     onShareArtwork: (ArtworkItem) -> Unit = {},
     onDownloadArtwork: (ArtworkItem) -> Unit = {},
     onReportArtwork: (ArtworkItem) -> Unit = {},
+    userInterests: Set<String> = emptySet(),
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
@@ -297,8 +300,8 @@ fun ExploreScreen(
             )
             is UiState.Success -> {
                 val allArtworks = feedState.data
-                val suggestions = remember(allArtworks) {
-                    buildExploreSearchSuggestions(allArtworks)
+                val suggestions = remember(allArtworks, userInterests) {
+                    buildExploreSearchSuggestions(allArtworks, userInterests)
                 }
                 val isSearching = searchQuery.isNotBlank()
                 val isShowingResults = isSearching || selectedHashtag != null
@@ -532,6 +535,12 @@ fun ExploreScreen(
                                             }
                                         }
                                     }
+                                    if (idx == 1) {
+                                        AdBannerCard(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                            testTag = "explore_suggestions_ad_banner"
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -670,7 +679,30 @@ fun ExploreScreen(
                                     )
                                 }
                             } else {
-                                items(filtered, key = { it.id }) { artwork ->
+                                val leadResults = filtered.take(3)
+                                val moreResults = filtered.drop(3)
+                                items(leadResults, key = { it.id }) { artwork ->
+                                    ArtworkMasonryCard(
+                                        artwork = artwork,
+                                        isSaved = artwork.id in savedIds,
+                                        onClick = {
+                                            onArtworkClick(artwork)
+                                        },
+                                        onToggleSave = { onToggleSave(artwork) },
+                                        onShare = { onShareArtwork(artwork) },
+                                        onDownload = { onDownloadArtwork(artwork) },
+                                        onReport = { onReportArtwork(artwork) }
+                                    )
+                                }
+                                if (filtered.size >= 3) {
+                                    item(key = "explore_results_native_ad") {
+                                        NativeAdMasonryCard(
+                                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
+                                            testTag = "explore_results_native_ad"
+                                        )
+                                    }
+                                }
+                                items(moreResults, key = { it.id }) { artwork ->
                                     ArtworkMasonryCard(
                                         artwork = artwork,
                                         isSaved = artwork.id in savedIds,
@@ -698,12 +730,19 @@ private data class ExploreSearchSuggestion(
     val totalMatches: Int
 )
 
-private fun buildExploreSearchSuggestions(items: List<ArtworkItem>): List<ExploreSearchSuggestion> {
+private fun buildExploreSearchSuggestions(items: List<ArtworkItem>, userInterests: Set<String> = emptySet()): List<ExploreSearchSuggestion> {
     if (items.isEmpty()) return emptyList()
 
+    val interestList = userInterests.toList()
     val trendingTagLabels = HashtagHelper.trendingCategories(items, minCount = 5, maxCount = 5)
         .map { it.label }
     val curatedQueries = listOf(
+        "One Piece",
+        "Dragon Ball",
+        "Attack on Titan",
+        "Naruto",
+        "Demon Slayer",
+        "Jujutsu Kaisen",
         "Sketches",
         "Anime Art",
         "Watercolor",
@@ -712,14 +751,11 @@ private fun buildExploreSearchSuggestions(items: List<ArtworkItem>): List<Explor
         "Digital Paintings",
         "Nature Art",
         "Illustrations",
-        "3D & Motion",
-        "Portrait",
-        "Landscape",
-        "Forest"
+        "3D & Motion"
     )
 
     val seenQueries = HashSet<String>()
-    val candidates = (trendingTagLabels + curatedQueries).filter { q ->
+    val candidates = (interestList + trendingTagLabels + curatedQueries).filter { q ->
         val key = q.trim().lowercase()
         key.isNotEmpty() && seenQueries.add(key)
     }

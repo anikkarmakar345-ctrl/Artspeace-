@@ -20,11 +20,22 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.example.MainActivity
 import com.example.R
+import com.example.data.AppIconManager
+import com.example.model.NotificationTtlPolicy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
+
+data class LocalReminderEvent(
+    val id: String,
+    val title: String,
+    val body: String,
+    val createdAtMs: Long
+)
 
 enum class ReminderInterval(
     val hours: Long,
@@ -48,13 +59,19 @@ private data class ReminderMessage(
 
 /**
  * Manages Artspace's periodic gallery reminder notifications (every 6 hours by default),
- * notification channel creation, quiet-hours check, rotating copy, and WorkManager scheduling.
+ * followed-creator post notifications, notification channel creation, quiet-hours check,
+ * rotating copy, and WorkManager scheduling.
  */
 object ArtspaceNotificationManager {
 
     const val CHANNEL_ID = "artspace_gallery_reminders"
+    const val FOLLOWING_CHANNEL_ID = "artspace_following_posts"
+    const val EXTRA_ARTWORK_ID = "artspace_notification_artwork_id"
+    const val EXTRA_OPEN_NOTIFICATIONS = "artspace_open_notifications"
+
     private const val WORK_NAME = "artspace_periodic_gallery_reminder"
     private const val NOTIFICATION_ID = 6001
+    private const val FOLLOWING_NOTIFICATION_BASE_ID = 20000
 
     private const val PREFS_NAME = "artspace_notification_prefs"
     private const val KEY_ENABLED = "reminders_enabled"
@@ -63,6 +80,8 @@ object ArtspaceNotificationManager {
     private const val KEY_MESSAGE_INDEX = "reminder_message_index"
     private const val KEY_LAST_SENT_MS = "last_sent_ms"
     private const val KEY_PROMPTED_PERMISSION = "prompted_notification_permission"
+    private const val KEY_LOCAL_REMINDERS = "local_reminder_events"
+    private const val MAX_LOCAL_REMINDER_EVENTS = 30
 
     private val reminderMessages = listOf(
         ReminderMessage(
@@ -103,6 +122,9 @@ object ArtspaceNotificationManager {
     private val _lastSentAtMs = MutableStateFlow(0L)
     val lastSentAtMs: StateFlow<Long> = _lastSentAtMs.asStateFlow()
 
+    private val _localReminderEvents = MutableStateFlow<List<LocalReminderEvent>>(emptyList())
+    val localReminderEvents: StateFlow<List<LocalReminderEvent>> = _localReminderEvents.asStateFlow()
+
     @Volatile
     private var initialized = false
 
@@ -116,6 +138,7 @@ object ArtspaceNotificationManager {
             )
             _quietHoursEnabled.value = prefs.getBoolean(KEY_QUIET_HOURS, false)
             _lastSentAtMs.value = prefs.getLong(KEY_LAST_SENT_MS, 0L)
+            _localReminderEvents.value = loadValidReminderEvents(prefs)
             initialized = true
         }
         createNotificationChannel(appContext)
@@ -247,7 +270,7 @@ object ArtspaceNotificationManager {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val appContext = context.applicationContext
             val manager = appContext.getSystemService(NotificationManager::class.java) ?: return
-            val channel = NotificationChannel(
+            val reminderChannel = NotificationChannel(
                 CHANNEL_ID,
                 appContext.getString(R.string.notification_channel_name),
                 NotificationManager.IMPORTANCE_DEFAULT
@@ -255,13 +278,21 @@ object ArtspaceNotificationManager {
                 description = appContext.getString(R.string.notification_channel_desc)
                 setShowBadge(true)
             }
-            manager.createNotificationChannel(channel)
+            val followingChannel = NotificationChannel(
+                FOLLOWING_CHANNEL_ID,
+                appContext.getString(R.string.notification_following_channel_name),
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = appContext.getString(R.string.notification_following_channel_desc)
+                setShowBadge(true)
+            }
+            manager.createNotificationChannels(listOf(reminderChannel, followingChannel))
         }
     }
 
     /**
-     * Posts a calm Artspace reminder notification. Returns true if the notification was posted,
-     * or false if skipped due to missing permission, disabled preference, or quiet hours.
+     * Posts a calm Artspace reminder notification and records it so it also appears
+     * inside the in-app Notification Place for 3 days.
      */
     fun showReminderNotification(context: Context, force: Boolean = false): Boolean {
         val appContext = context.applicationContext
@@ -283,6 +314,7 @@ object ArtspaceNotificationManager {
 
         val launchIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_OPEN_NOTIFICATIONS, true)
         }
         val contentPendingIntent = PendingIntent.getActivity(
             appContext,
@@ -291,9 +323,7 @@ object ArtspaceNotificationManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val largeIcon = runCatching {
-            BitmapFactory.decodeResource(appContext.resources, R.drawable.ic_artspace_symbol)
-        }.getOrNull()
+        val largeIcon = decodeNotificationLargeIcon(appContext)
 
         val builder = NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_artspace)
@@ -309,9 +339,148 @@ object ArtspaceNotificationManager {
             builder.setLargeIcon(largeIcon)
         }
 
-        return runCatching {
+        val posted = runCatching {
             NotificationManagerCompat.from(appContext).notify(NOTIFICATION_ID, builder.build())
             true
         }.getOrDefault(false)
+
+        if (posted) {
+            recordLocalReminderEvent(
+                prefs = prefs,
+                event = LocalReminderEvent(
+                    id = "rem_$nowMs",
+                    title = message.title,
+                    body = message.body,
+                    createdAtMs = nowMs
+                )
+            )
+        }
+        return posted
+    }
+
+    /**
+     * Posts an Android notification when a creator whom the user is following ("Traking")
+     * shares a new artwork. Returns true if delivered to the OS notification tray.
+     */
+    fun showFollowingPostNotification(
+        context: Context,
+        creatorUsername: String,
+        artworkTitle: String,
+        artworkId: String,
+        categoryLabel: String = ""
+    ): Boolean {
+        val appContext = context.applicationContext
+        createNotificationChannel(appContext)
+        if (!_notificationsEnabled.value) return false
+        if (_quietHoursEnabled.value && isInQuietHours()) return false
+        if (!hasNotificationPermission(appContext)) return false
+
+        val safeCreator = creatorUsername.trim().ifBlank { "Creator" }.take(40)
+        val safeTitle = artworkTitle.trim().ifBlank { "New Artwork" }.take(80)
+        val notifTitle = "$safeCreator shared a new post"
+        val notifBody = if (categoryLabel.isNotBlank()) {
+            "\"$safeTitle\" in $categoryLabel"
+        } else {
+            "\"$safeTitle\" on Artspace"
+        }
+
+        val requestCode = FOLLOWING_NOTIFICATION_BASE_ID + (artworkId.hashCode() and 0x0FFF)
+        val launchIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_ARTWORK_ID, artworkId)
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            appContext,
+            requestCode,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val largeIcon = decodeNotificationLargeIcon(appContext)
+
+        val builder = NotificationCompat.Builder(appContext, FOLLOWING_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification_artspace)
+            .setContentTitle(notifTitle)
+            .setContentText(notifBody)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(notifBody))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setAutoCancel(true)
+            .setContentIntent(contentPendingIntent)
+
+        if (largeIcon != null) {
+            builder.setLargeIcon(largeIcon)
+        }
+
+        return runCatching {
+            NotificationManagerCompat.from(appContext).notify(requestCode, builder.build())
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun decodeNotificationLargeIcon(appContext: Context): android.graphics.Bitmap? = runCatching {
+        AppIconManager.init(appContext)
+        val resId = AppIconManager.selectedIcon.value.previewDrawableRes
+        BitmapFactory.decodeResource(appContext.resources, resId)
+            ?: BitmapFactory.decodeResource(appContext.resources, R.drawable.ic_artspace_symbol)
+    }.getOrNull()
+
+    private fun recordLocalReminderEvent(
+        prefs: android.content.SharedPreferences,
+        event: LocalReminderEvent
+    ) {
+        val current = loadValidReminderEvents(prefs, event.createdAtMs)
+        val next = (listOf(event) + current.filterNot { it.id == event.id })
+            .take(MAX_LOCAL_REMINDER_EVENTS)
+        _localReminderEvents.value = next
+        saveReminderEvents(prefs, next)
+    }
+
+    private fun loadValidReminderEvents(
+        prefs: android.content.SharedPreferences,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<LocalReminderEvent> {
+        val raw = prefs.getString(KEY_LOCAL_REMINDERS, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val valid = buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val createdMs = obj.optLong("createdAtMs", 0L)
+                    if (createdMs > 0L && nowMs - createdMs < NotificationTtlPolicy.THREE_DAYS_MS) {
+                        add(
+                            LocalReminderEvent(
+                                id = obj.getString("id"),
+                                title = obj.optString("title", "Artspace reminder"),
+                                body = obj.optString("body", ""),
+                                createdAtMs = createdMs
+                            )
+                        )
+                    }
+                }
+            }.sortedByDescending { it.createdAtMs }
+            if (valid.size != arr.length()) {
+                saveReminderEvents(prefs, valid)
+            }
+            valid
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveReminderEvents(
+        prefs: android.content.SharedPreferences,
+        events: List<LocalReminderEvent>
+    ) {
+        val arr = JSONArray()
+        events.forEach { ev ->
+            arr.put(JSONObject().apply {
+                put("id", ev.id)
+                put("title", ev.title)
+                put("body", ev.body)
+                put("createdAtMs", ev.createdAtMs)
+            })
+        }
+        prefs.edit().putString(KEY_LOCAL_REMINDERS, arr.toString()).apply()
     }
 }

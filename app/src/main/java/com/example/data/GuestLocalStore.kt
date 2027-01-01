@@ -8,9 +8,11 @@ import com.example.model.ArtworkComment
 import com.example.model.ArtworkItem
 import com.example.model.BlockedUser
 import com.example.model.ContentReport
+import com.example.model.NotificationTtlPolicy
 import com.example.model.ReportReason
 import com.example.model.SavedCollection
 import com.example.model.TrakingEntry
+import com.example.model.UserNotification
 import com.example.model.UserProfile
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +67,9 @@ class GuestLocalStore(context: Context) {
     private val _traking = MutableStateFlow(loadTraking())
     val traking: StateFlow<List<TrakingEntry>> = _traking.asStateFlow()
 
+    private val _notifications = MutableStateFlow(loadValidNotifications())
+    val notifications: StateFlow<List<UserNotification>> = _notifications.asStateFlow()
+
     fun startGuestSession() {
         val current = _profile.value
         if (current.userId.isBlank()) {
@@ -100,6 +105,7 @@ class GuestLocalStore(context: Context) {
         _blockedUsers.value = emptyList()
         _reports.value = emptyList()
         _traking.value = emptyList()
+        _notifications.value = emptyList()
         _isGuestActive.value = false
     }
 
@@ -520,6 +526,68 @@ class GuestLocalStore(context: Context) {
         saveComments(updated)
     }
 
+    fun addNotification(notification: UserNotification, nowMs: Long = System.currentTimeMillis()) {
+        val createdMs = notification.createdAtMs.takeIf { it > 0L } ?: nowMs
+        val expiresMs = notification.expiresAtMs.takeIf { it > createdMs }
+            ?: (createdMs + NotificationTtlPolicy.THREE_DAYS_MS)
+        val entry = notification.copy(
+            id = notification.id.ifBlank { "notif_${UUID.randomUUID().toString().replace("-", "").take(12)}" },
+            userId = GUEST_USER_ID,
+            createdAtMs = createdMs,
+            expiresAtMs = expiresMs,
+            createdAt = Timestamp(Date(createdMs))
+        )
+        if (NotificationTtlPolicy.isExpired(entry, nowMs)) return
+        val existing = _notifications.value.filterNot { NotificationTtlPolicy.isExpired(it, nowMs) }
+        if (existing.any { it.id == entry.id }) return
+        val updated = (listOf(entry) + existing)
+            .sortedByDescending { NotificationTtlPolicy.effectiveCreatedAtMs(it, nowMs) }
+        _notifications.value = updated
+        saveNotifications(updated)
+    }
+
+    fun markNotificationRead(notificationId: String, read: Boolean = true) {
+        val nowMs = System.currentTimeMillis()
+        val updated = _notifications.value
+            .filterNot { NotificationTtlPolicy.isExpired(it, nowMs) }
+            .map { if (it.id == notificationId) it.copy(read = read) else it }
+        _notifications.value = updated
+        saveNotifications(updated)
+    }
+
+    fun markAllNotificationsRead() {
+        val nowMs = System.currentTimeMillis()
+        val updated = _notifications.value
+            .filterNot { NotificationTtlPolicy.isExpired(it, nowMs) }
+            .map { it.copy(read = true) }
+        _notifications.value = updated
+        saveNotifications(updated)
+    }
+
+    fun deleteNotification(notificationId: String) {
+        val nowMs = System.currentTimeMillis()
+        val updated = _notifications.value
+            .filterNot { NotificationTtlPolicy.isExpired(it, nowMs) || it.id == notificationId }
+        _notifications.value = updated
+        saveNotifications(updated)
+    }
+
+    fun clearAllNotifications() {
+        _notifications.value = emptyList()
+        saveNotifications(emptyList())
+    }
+
+    fun pruneExpiredNotifications(nowMs: Long = System.currentTimeMillis()): Int {
+        val current = _notifications.value
+        val valid = current.filterNot { NotificationTtlPolicy.isExpired(it, nowMs) }
+        val removed = current.size - valid.size
+        if (removed > 0) {
+            _notifications.value = valid
+            saveNotifications(valid)
+        }
+        return removed
+    }
+
     private fun mediaFile(artworkId: String): File =
         File(mediaDir, "${artworkId.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.b64")
 
@@ -929,6 +997,70 @@ class GuestLocalStore(context: Context) {
         prefs.edit { putString(KEY_SAVED_COLLECTIONS, arr.toString()) }
     }
 
+    private fun loadValidNotifications(nowMs: Long = System.currentTimeMillis()): List<UserNotification> {
+        val raw = prefs.getString(KEY_NOTIFICATIONS, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val decoded = buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val createdMs = obj.optLong("createdAtMs", 0L)
+                    val expiresMs = obj.optLong("expiresAtMs", 0L)
+                    val item = UserNotification(
+                        id = obj.getString("id"),
+                        userId = GUEST_USER_ID,
+                        type = obj.optString("type", NotificationTtlPolicy.TYPE_FOLLOWING_POST),
+                        title = obj.optString("title", ""),
+                        body = obj.optString("body", ""),
+                        creatorId = obj.optString("creatorId", ""),
+                        creatorUsername = obj.optString("creatorUsername", ""),
+                        creatorAvatarUrl = obj.optString("creatorAvatarUrl", ""),
+                        artworkId = obj.optString("artworkId", ""),
+                        artworkTitle = obj.optString("artworkTitle", ""),
+                        artworkThumbnailBase64 = obj.optString("artworkThumbnailBase64", ""),
+                        artworkImageUrl = obj.optString("artworkImageUrl", ""),
+                        read = obj.optBoolean("read", false),
+                        createdAtMs = createdMs,
+                        expiresAtMs = expiresMs,
+                        createdAt = if (createdMs > 0L) Timestamp(Date(createdMs)) else null
+                    )
+                    if (!NotificationTtlPolicy.isExpired(item, nowMs)) {
+                        add(item)
+                    }
+                }
+            }.sortedByDescending { NotificationTtlPolicy.effectiveCreatedAtMs(it, nowMs) }
+            if (decoded.size != arr.length()) {
+                saveNotifications(decoded)
+            }
+            decoded
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveNotifications(items: List<UserNotification>) {
+        val arr = JSONArray()
+        items.forEach { n ->
+            arr.put(JSONObject().apply {
+                put("id", n.id)
+                put("type", n.type)
+                put("title", n.title)
+                put("body", n.body)
+                put("creatorId", n.creatorId)
+                put("creatorUsername", n.creatorUsername)
+                put("creatorAvatarUrl", n.creatorAvatarUrl)
+                put("artworkId", n.artworkId)
+                put("artworkTitle", n.artworkTitle)
+                put("artworkThumbnailBase64", n.artworkThumbnailBase64)
+                put("artworkImageUrl", n.artworkImageUrl)
+                put("read", n.read)
+                put("createdAtMs", n.createdAtMs)
+                put("expiresAtMs", n.expiresAtMs)
+            })
+        }
+        prefs.edit { putString(KEY_NOTIFICATIONS, arr.toString()) }
+    }
+
     companion object {
         const val GUEST_USER_ID = "local_guest_user"
         private const val PREFS_NAME = "artspace_guest_local"
@@ -943,5 +1075,6 @@ class GuestLocalStore(context: Context) {
         private const val KEY_BLOCKED = "guest_blocked"
         private const val KEY_REPORTS = "guest_reports"
         private const val KEY_TRAKING = "guest_traking"
+        private const val KEY_NOTIFICATIONS = "guest_notifications"
     }
 }

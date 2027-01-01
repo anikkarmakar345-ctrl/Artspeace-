@@ -48,6 +48,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.AppSoundManager
@@ -207,7 +208,10 @@ fun SeasonalArtspaceHeading(
                     brush = Brush.linearGradient(colors = headingColors)
                 ),
                 maxLines = 1,
-                modifier = Modifier.testTag("seasonal_artspace_heading")
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .testTag("seasonal_artspace_heading")
             )
             Spacer(Modifier.width(7.dp))
             Box(

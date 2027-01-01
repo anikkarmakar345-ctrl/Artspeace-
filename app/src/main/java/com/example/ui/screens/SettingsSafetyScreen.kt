@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -54,6 +55,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.audio.AppSound
+import com.example.data.AppAccentPalette
+import com.example.data.AppIconOption
 import com.example.data.AppSeasonPreference
 import com.example.data.AppThemeMode
 import com.example.model.AgeSafetyPolicy
@@ -62,14 +65,14 @@ import com.example.model.ContentReport
 import com.example.model.UserProfile
 import com.example.notifications.ReminderInterval
 import com.example.ui.components.AgeAndFamilyModeCard
+import com.example.ui.components.AppIconSelectorCard
 import com.example.ui.components.BackgroundMusicCard
 import com.example.ui.components.CopyrightStatusCard
 import com.example.ui.components.NotificationsCard
 import com.example.ui.components.SeasonSelectorCard
 import com.example.ui.components.SoundEffectsCard
-import com.example.data.AppAccentPalette
-import com.example.ui.components.UiColorSelectorCard
 import com.example.ui.components.ThemeModeSelector
+import com.example.ui.components.UiColorSelectorCard
 import com.example.ui.components.artspaceSwitchColors
 
 @Composable
@@ -79,6 +82,8 @@ fun SettingsSafetyScreen(
     onThemeModeChange: (AppThemeMode) -> Unit = {},
     accentPalette: AppAccentPalette = AppAccentPalette.ROSE,
     onAccentPaletteChange: (AppAccentPalette) -> Unit = {},
+    selectedAppIcon: AppIconOption = AppIconOption.DEFAULT,
+    onSelectAppIcon: (AppIconOption) -> Unit = {},
     seasonPreference: AppSeasonPreference = AppSeasonPreference.AUTO,
     isDarkTheme: Boolean = false,
     onSeasonPreferenceChange: (AppSeasonPreference) -> Unit = {},
@@ -98,6 +103,8 @@ fun SettingsSafetyScreen(
     notificationInterval: ReminderInterval = ReminderInterval.EVERY_6_HOURS,
     quietHoursEnabled: Boolean = false,
     lastNotificationAtMs: Long = 0L,
+    unreadNotificationCount: Int = 0,
+    onOpenNotifications: () -> Unit = {},
     onToggleNotifications: (Boolean) -> Unit = {},
     onSelectNotificationInterval: (ReminderInterval) -> Unit = {},
     onToggleQuietHours: (Boolean) -> Unit = {},
@@ -117,6 +124,8 @@ fun SettingsSafetyScreen(
     onUnblockUser: (BlockedUser) -> Unit,
     onSignInWithGoogle: () -> Unit = {},
     onOpenWelcomeAssistant: () -> Unit = {},
+    selectedInterests: Set<String> = emptySet(),
+    onEditInterests: () -> Unit = {},
     onSignOut: () -> Unit,
     onDeleteAccount: () -> Unit
 ) {
@@ -183,6 +192,10 @@ fun SettingsSafetyScreen(
                 isDark = isDarkTheme,
                 onSelectPalette = onAccentPaletteChange
             )
+            AppIconSelectorCard(
+                selectedIcon = selectedAppIcon,
+                onSelectIcon = onSelectAppIcon
+            )
             SeasonSelectorCard(
                 selectedPreference = seasonPreference,
                 isDark = isDarkTheme,
@@ -215,6 +228,8 @@ fun SettingsSafetyScreen(
                 selectedInterval = notificationInterval,
                 quietHoursEnabled = quietHoursEnabled,
                 lastSentAtMs = lastNotificationAtMs,
+                unreadNotificationCount = unreadNotificationCount,
+                onOpenNotifications = onOpenNotifications,
                 onToggleNotifications = onToggleNotifications,
                 onSelectInterval = onSelectNotificationInterval,
                 onToggleQuietHours = onToggleQuietHours,
@@ -310,10 +325,22 @@ fun SettingsSafetyScreen(
                         tag = "settings_welcome_assistant",
                         onClick = onOpenWelcomeAssistant
                     )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRowItem(
+                        icon = Icons.Outlined.Palette,
+                        title = "Art Feed Interests",
+                        subtitle = if (selectedInterests.isEmpty()) {
+                            "Showing all categories (choose up to 3)"
+                        } else {
+                            selectedInterests.joinToString(", ")
+                        },
+                        tag = "settings_edit_interests",
+                        onClick = onEditInterests
+                    )
                 }
             }
 
-            // Platform info card
+            // User-facing advertising & family safety notice
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
@@ -332,11 +359,18 @@ fun SettingsSafetyScreen(
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(22.dp)
                     )
-                    Text(
-                        text = "Artspace is completely free. There are no creator payouts, subscriptions, or marketplace fees. Platform moderation protects original creators.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Ads & Family Safety",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Artspace stays free to explore through occasional ads. Family Mode restricts ads to General (G) audiences.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 

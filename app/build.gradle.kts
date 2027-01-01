@@ -19,6 +19,36 @@ android {
     versionCode = 2
     versionName = "1.1"
 
+    val envFile = rootProject.file(".env")
+    val dotEnv = mutableMapOf<String, String>()
+    if (envFile.exists()) {
+      envFile.forEachLine { line ->
+        val trimmed = line.trim()
+        if (trimmed.isNotEmpty() && !trimmed.startsWith("#") && "=" in trimmed) {
+          val idx = trimmed.indexOf('=')
+          val k = trimmed.substring(0, idx).trim()
+          val v = trimmed.substring(idx + 1).trim().trim('"')
+          if (k.isNotEmpty() && v.isNotEmpty()) dotEnv[k] = v
+        }
+      }
+    }
+    fun resolveAdConfig(key: String, defaultTestValue: String): String {
+      return System.getenv(key)?.takeIf { it.isNotBlank() }
+        ?: dotEnv[key]?.takeIf { it.isNotBlank() }
+        ?: defaultTestValue
+    }
+
+    val admobAppId = resolveAdConfig("ADMOB_APP_ID", "ca-app-pub-3940256099942544~3347511713")
+    val admobBannerUnitId = resolveAdConfig("ADMOB_BANNER_AD_UNIT_ID", "ca-app-pub-3940256099942544/6300978111")
+    val admobInterstitialUnitId = resolveAdConfig("ADMOB_INTERSTITIAL_AD_UNIT_ID", "ca-app-pub-3940256099942544/1033173712")
+    val admobNativeUnitId = resolveAdConfig("ADMOB_NATIVE_AD_UNIT_ID", "ca-app-pub-3940256099942544/2247696110")
+
+    manifestPlaceholders["admobAppId"] = admobAppId
+    buildConfigField("String", "ADMOB_APP_ID", "\"$admobAppId\"")
+    buildConfigField("String", "ADMOB_BANNER_AD_UNIT_ID", "\"$admobBannerUnitId\"")
+    buildConfigField("String", "ADMOB_INTERSTITIAL_AD_UNIT_ID", "\"$admobInterstitialUnitId\"")
+    buildConfigField("String", "ADMOB_NATIVE_AD_UNIT_ID", "\"$admobNativeUnitId\"")
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -122,6 +152,7 @@ dependencies {
   // implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)
   implementation(libs.play.services.auth)
+  implementation(libs.play.services.ads)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

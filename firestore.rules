@@ -298,6 +298,24 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
+    function isValidUserNotification(data, userId) {
+      return data.userId == userId &&
+             data.type in ['following_post', 'reminder', 'system'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 240 &&
+             (!('creatorId' in data) || (data.creatorId is string && data.creatorId.size() <= 128)) &&
+             (!('creatorUsername' in data) || (data.creatorUsername is string && data.creatorUsername.size() <= 40)) &&
+             (!('creatorAvatarUrl' in data) || isValidAvatarUrl(data.creatorAvatarUrl)) &&
+             (!('artworkId' in data) || (data.artworkId is string && data.artworkId.size() <= 128)) &&
+             (!('artworkTitle' in data) || (data.artworkTitle is string && data.artworkTitle.size() <= 80)) &&
+             (!('artworkThumbnailBase64' in data) || (data.artworkThumbnailBase64 is string && data.artworkThumbnailBase64.size() <= 160000)) &&
+             (!('artworkImageUrl' in data) || isValidImageUrl(data.artworkImageUrl)) &&
+             data.read is bool &&
+             data.createdAtMs is int && data.createdAtMs > 0 &&
+             data.expiresAtMs is int && data.expiresAtMs > data.createdAtMs &&
+             data.createdAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. User profiles & private settings (strictly owner-isolated)
@@ -431,6 +449,35 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['targetUsername', 'targetAvatarUrl']);
         allow delete: if isOwner(userId) && isValidId(targetUserId);
+      }
+
+      // 1d. Per-user notification inbox (owner-only, 3-day TTL managed with client auto-prune)
+      match /notifications/{notificationId} {
+        allow get: if isOwner(userId) && isValidId(notificationId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(notificationId) &&
+                         incoming().keys().hasAll(['userId', 'type', 'title', 'body', 'read', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'type', 'title', 'body',
+                           'creatorId', 'creatorUsername', 'creatorAvatarUrl',
+                           'artworkId', 'artworkTitle', 'artworkThumbnailBase64', 'artworkImageUrl',
+                           'read', 'createdAtMs', 'expiresAtMs', 'createdAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidUserNotification(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(notificationId) &&
+                         isValidUserNotification(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().createdAtMs == existing().createdAtMs &&
+                         incoming().expiresAtMs == existing().expiresAtMs &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+
+        allow delete: if isOwner(userId) && isValidId(notificationId);
       }
     }
 
