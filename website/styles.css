@@ -126,10 +126,12 @@ body {
 }
 
 .brand-mark {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  object-fit: contain;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #ffffff;
+  object-fit: cover;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
 }
 
 .brand-name {
@@ -924,9 +926,12 @@ html[data-theme="dark"] .text-link-btn {
 }
 
 .modal-brand img {
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   border-radius: 12px;
+  background: #ffffff;
+  object-fit: cover;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
 }
 
 .modal-brand h2 {
