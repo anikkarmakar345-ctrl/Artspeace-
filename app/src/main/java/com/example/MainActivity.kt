@@ -1026,7 +1026,6 @@ private fun ArtspaceShell(
 
                                 LaunchedEffect(artwork.id) {
                                     viewModel.recordArtworkView(artwork.id)
-                                    ArtspaceAdManager.onArtworkOpened(context.findActivity())
                                 }
 
                                 ArtworkDetailScreen(

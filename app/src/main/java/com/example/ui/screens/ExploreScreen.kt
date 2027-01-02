@@ -56,7 +56,6 @@ import com.example.audio.AppSoundManager
 import com.example.model.ArtworkItem
 import com.example.model.HashtagHelper
 import com.example.model.UiState
-import com.example.ui.components.AdBannerCard
 import com.example.ui.components.ArtworkMasonryCard
 import com.example.ui.components.ArtspaceSearchBar
 import com.example.ui.components.EmptyGalleryState
@@ -534,12 +533,6 @@ fun ExploreScreen(
                                                 }
                                             }
                                         }
-                                    }
-                                    if (idx == 1) {
-                                        AdBannerCard(
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                                            testTag = "explore_suggestions_ad_banner"
-                                        )
                                     }
                                 }
                             }

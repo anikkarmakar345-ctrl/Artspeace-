@@ -39,14 +39,10 @@ android {
     }
 
     val admobAppId = resolveAdConfig("ADMOB_APP_ID", "ca-app-pub-3940256099942544~3347511713")
-    val admobBannerUnitId = resolveAdConfig("ADMOB_BANNER_AD_UNIT_ID", "ca-app-pub-3940256099942544/6300978111")
-    val admobInterstitialUnitId = resolveAdConfig("ADMOB_INTERSTITIAL_AD_UNIT_ID", "ca-app-pub-3940256099942544/1033173712")
     val admobNativeUnitId = resolveAdConfig("ADMOB_NATIVE_AD_UNIT_ID", "ca-app-pub-3940256099942544/2247696110")
 
     manifestPlaceholders["admobAppId"] = admobAppId
     buildConfigField("String", "ADMOB_APP_ID", "\"$admobAppId\"")
-    buildConfigField("String", "ADMOB_BANNER_AD_UNIT_ID", "\"$admobBannerUnitId\"")
-    buildConfigField("String", "ADMOB_INTERSTITIAL_AD_UNIT_ID", "\"$admobInterstitialUnitId\"")
     buildConfigField("String", "ADMOB_NATIVE_AD_UNIT_ID", "\"$admobNativeUnitId\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
