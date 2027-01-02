@@ -299,6 +299,10 @@ data class Artwork(
     val hasInlineMedia: Boolean = false,
     val thumbnailBase64: String = "",
     val extraThumbnailsBase64: List<String> = emptyList(),
+    val extraImageUrls: List<String> = emptyList(),
+    val storagePaths: List<String> = emptyList(),
+    val fileSizeBytes: Long = 0L,
+    val mimeType: String = "",
     val photoCount: Long = 1L,
     val externalLink: String = "",
     val aspectRatio: Double = 0.75,
@@ -423,6 +427,10 @@ data class ArtworkItem(
     val hasInlineMedia: Boolean = false,
     val thumbnailBase64: String = "",
     val extraThumbnailsBase64: List<String> = emptyList(),
+    val extraImageUrls: List<String> = emptyList(),
+    val storagePaths: List<String> = emptyList(),
+    val fileSizeBytes: Long = 0L,
+    val mimeType: String = "",
     val photoCount: Int = 1,
     val externalLink: String = "",
     val aspectRatio: Float = 0.75f,
@@ -440,7 +448,7 @@ data class ArtworkItem(
     @DrawableRes val localDrawableRes: Int? = null
 ) {
     val isVideo: Boolean get() = mediaType.equals("video", ignoreCase = true)
-    val totalPhotos: Int get() = maxOf(photoCount, 1 + extraThumbnailsBase64.size).coerceAtLeast(1)
+    val totalPhotos: Int get() = maxOf(photoCount, 1 + maxOf(extraThumbnailsBase64.size, extraImageUrls.size)).coerceAtLeast(1)
     val isMultiPhoto: Boolean get() = !isVideo && totalPhotos > 1
 }
 
@@ -466,6 +474,10 @@ fun Artwork.toUiItem(): ArtworkItem = ArtworkItem(
     hasInlineMedia = hasInlineMedia,
     thumbnailBase64 = thumbnailBase64,
     extraThumbnailsBase64 = extraThumbnailsBase64.filter { it.isNotBlank() }.take(5),
+    extraImageUrls = extraImageUrls.filter { it.isNotBlank() }.take(5),
+    storagePaths = storagePaths.filter { it.isNotBlank() }.take(7),
+    fileSizeBytes = fileSizeBytes.coerceAtLeast(0L),
+    mimeType = mimeType,
     photoCount = photoCount.toInt().coerceIn(1, 6),
     externalLink = externalLink,
     aspectRatio = aspectRatio.toFloat().coerceIn(0.55f, 1.85f),

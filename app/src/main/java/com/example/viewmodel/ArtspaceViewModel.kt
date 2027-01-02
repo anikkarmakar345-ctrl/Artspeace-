@@ -13,6 +13,7 @@ import com.example.data.ArtspaceRepository
 import com.example.data.BirthdayAuthResult
 import com.example.data.CopyrightDetector
 import com.example.data.CopyrightWarningState
+import com.example.data.FirebaseStorageMediaUploader
 import com.example.data.GuestLocalStore
 import com.example.data.GoogleAgeCheckOutcome
 import com.example.data.GoogleAgeVerificationManager
@@ -54,10 +55,14 @@ import com.example.model.toUiItem
 import com.example.notifications.ArtspaceNotificationManager
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.storage.UploadTask
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -70,6 +75,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+data class UploadProgressState(
+    val phaseLabel: String,
+    val bytesTransferred: Long = 0L,
+    val totalBytes: Long = 0L,
+    val fraction: Float? = null
+)
 
 class ArtspaceViewModel(
     private val repository: ArtspaceRepository?,
@@ -191,6 +203,12 @@ class ArtspaceViewModel(
     private val _uploadError = MutableStateFlow<String?>(null)
     val uploadError: StateFlow<String?> = _uploadError.asStateFlow()
 
+    private val _uploadProgress = MutableStateFlow<UploadProgressState?>(null)
+    val uploadProgress: StateFlow<UploadProgressState?> = _uploadProgress.asStateFlow()
+
+    private var activeUploadJob: Job? = null
+    private var activeUploadTask: UploadTask? = null
+
     private val _isNewAccountCreated = MutableStateFlow<Boolean?>(null)
     val isNewAccountCreated: StateFlow<Boolean?> = _isNewAccountCreated.asStateFlow()
 
@@ -198,6 +216,25 @@ class ArtspaceViewModel(
 
     fun clearUploadError() {
         _uploadError.value = null
+    }
+
+    fun cancelUpload() {
+        val hadUpload = _isUploading.value || activeUploadJob != null || activeUploadTask != null
+        if (!hadUpload) return
+        try {
+            activeUploadTask?.cancel()
+        } catch (_: Exception) {
+        }
+        activeUploadTask = null
+        activeUploadJob?.cancel()
+        activeUploadJob = null
+        _isScanningContent.value = false
+        _uploadProgress.value = null
+        _isUploading.value = false
+        _uploadError.value = null
+        viewModelScope.launch {
+            emitFeedback("Upload cancelled.", AppSound.CANCEL)
+        }
     }
 
     fun dismissCopyrightWarning() {
@@ -678,9 +715,12 @@ class ArtspaceViewModel(
         onPublished: (String) -> Unit
     ) {
         if (_isUploading.value) return
-        viewModelScope.launch {
+        val job = viewModelScope.launch {
             _isUploading.value = true
             _uploadError.value = null
+            _uploadProgress.value = UploadProgressState(phaseLabel = "Preparing upload…", fraction = null)
+            val uploadedStoragePaths = mutableListOf<String>()
+            var committedToFirestore = false
             try {
                 val activeProfile = (userProfile.value as? UiState.Success)?.data
                 val canPostMature = AgeSafetyPolicy.canUploadMature(activeProfile)
@@ -707,6 +747,303 @@ class ArtspaceViewModel(
                     emitFeedback(msg, AppSound.DENIED)
                     return@launch
                 }
+
+                val useCloudStorage = guestStore == null && selectedImageUri != null
+                if (useCloudStorage) {
+                    // --- Signed-in Firebase Cloud Storage path (NO media blobs in Firestore) ---
+                    val primaryUri = selectedImageUri!!
+                    val primaryMetaResult = if (isVideo) {
+                        FirebaseStorageMediaUploader.extractVideoMetadata(context, primaryUri)
+                    } else {
+                        FirebaseStorageMediaUploader.extractImageMetadata(context, primaryUri)
+                    }
+                    val primaryMeta = primaryMetaResult.getOrElse { err ->
+                        val msg = FirebaseStorageMediaUploader.friendlyErrorMessage(
+                            err,
+                            if (isVideo) "Could not read selected video." else "Could not read selected image."
+                        )
+                        _uploadError.value = msg
+                        emitFeedback(msg, AppSound.DENIED)
+                        return@launch
+                    }
+
+                    val extraMetas = if (!isVideo && extraImageUris.isNotEmpty()) {
+                        extraImageUris.take(5).map { extraUri ->
+                            FirebaseStorageMediaUploader.extractImageMetadata(context, extraUri).getOrElse { err ->
+                                val msg = FirebaseStorageMediaUploader.friendlyErrorMessage(
+                                    err,
+                                    "Could not read one of the selected photos."
+                                )
+                                _uploadError.value = msg
+                                emitFeedback(msg, AppSound.DENIED)
+                                return@launch
+                            }
+                        }
+                    } else emptyList()
+
+                    val candidateMediaHash = primaryMeta.mediaHash.ifBlank {
+                        CopyrightDetector.sha256Hex(
+                            CopyrightDetector.normalizeMediaUrl(if (isVideo) videoUrl else imageUrl)
+                        )
+                    }
+
+                    val allExisting = (galleryFeed.value as? UiState.Success)?.data.orEmpty()
+                    val match = CopyrightDetector.findMatch(
+                        currentUserId = currentUserId,
+                        candidateImageUrl = "",
+                        candidateVideoUrl = "",
+                        candidateMediaHash = candidateMediaHash,
+                        candidatePerceptualHash = "",
+                        existingArtworks = allExisting
+                    )
+                    if (match != null) {
+                        val currentStrikes = (userProfile.value as? UiState.Success)?.data?.copyrightStrikes ?: 0L
+                        val nextStrike = currentStrikes + 1L
+                        val cappedStrike = nextStrike.coerceAtMost((CopyrightDetector.MAX_WARNINGS + 1).toLong())
+                        repository!!.recordCopyrightStrike(
+                            matchedArtwork = match.artwork,
+                            newStrikeCount = cappedStrike,
+                            matchReason = match.matchType
+                        )
+                        val deleteAccount = nextStrike > CopyrightDetector.MAX_WARNINGS
+                        _copyrightWarning.value = CopyrightWarningState(
+                            strikeNumber = cappedStrike.toInt(),
+                            matchedTitle = match.artwork.title,
+                            matchedCreator = match.artwork.creatorUsername,
+                            matchType = match.matchType,
+                            accountDeleted = deleteAccount
+                        )
+                        emitFeedback(
+                            if (deleteAccount) {
+                                "Repeated copyright violation. Your account is being deleted."
+                            } else {
+                                "Copyright warning $cappedStrike of ${CopyrightDetector.MAX_WARNINGS}: copied work detected."
+                            },
+                            AppSound.DENIED
+                        )
+                        return@launch
+                    }
+
+                    // Automatic 18+ safety scan using temporary in-memory thumbnail (NOT saved to Firestore)
+                    _uploadProgress.value = UploadProgressState(phaseLabel = "Scanning for 18+ content…", fraction = null)
+                    _isScanningContent.value = true
+                    val scanResult = try {
+                        MatureContentDetector.analyzeSubmission(
+                            context = context,
+                            title = title,
+                            description = description,
+                            categoryLabel = category.label,
+                            hashtags = hashtags,
+                            thumbnailBase64 = primaryMeta.scanThumbnailBase64,
+                            extraThumbnailsBase64 = extraMetas.mapNotNull { it.scanThumbnailBase64 },
+                            imageUrl = "",
+                            isVideo = isVideo
+                        )
+                    } finally {
+                        _isScanningContent.value = false
+                    }
+
+                    val effectiveMatureContent = when (scanResult) {
+                        is MatureScanResult.Safe -> matureContent && canPostMature
+                        is MatureScanResult.MatureDetected -> {
+                            if (!matureContent) {
+                                _uploadError.value = "Blocked: 18+ content detected (${scanResult.reason}). Turn on 18+ Mature before uploading."
+                                handleUnflaggedMatureViolation(
+                                    reason = scanResult.reason,
+                                    artworkTitle = title
+                                )
+                                return@launch
+                            }
+                            if (!canPostMature) {
+                                val blockMsg = if (activeProfile != null && AgeSafetyPolicy.isUnder18(activeProfile.birthYear)) {
+                                    "Blocked: 18+ content detected (${scanResult.reason}). Under-18 accounts cannot upload mature posts."
+                                } else {
+                                    "Blocked: 18+ content detected (${scanResult.reason}). Verify your age as 18+ with Google first."
+                                }
+                                _uploadError.value = blockMsg
+                                emitFeedback(blockMsg, AppSound.DENIED)
+                                return@launch
+                            }
+                            true
+                        }
+                        is MatureScanResult.Error -> {
+                            val msg = "Could not run automatic 18+ check: ${scanResult.message}"
+                            _uploadError.value = msg
+                            emitFeedback(msg, AppSound.DENIED)
+                            return@launch
+                        }
+                    }
+
+                    val uid = currentUserId.takeIf { it.isNotBlank() }
+                        ?: run {
+                            val msg = "Please sign in with Google before uploading."
+                            _uploadError.value = msg
+                            emitFeedback(msg, AppSound.DENIED)
+                            return@launch
+                        }
+                    val artworkId = repository!!.newArtworkId()
+                    val primaryExt = FirebaseStorageMediaUploader.fileExtensionForMime(primaryMeta.mimeType, isVideo)
+                    val primaryFileName = if (isVideo) "video.$primaryExt" else "cover.$primaryExt"
+
+                    val uploadLabel = if (isVideo) {
+                        "Uploading video…"
+                    } else if (extraMetas.isNotEmpty()) {
+                        "Uploading photo 1 of ${1 + extraMetas.size}…"
+                    } else {
+                        "Uploading photo…"
+                    }
+                    _uploadProgress.value = UploadProgressState(
+                        phaseLabel = uploadLabel,
+                        bytesTransferred = 0L,
+                        totalBytes = primaryMeta.fileSizeBytes,
+                        fraction = 0f
+                    )
+
+                    val primaryUpload = FirebaseStorageMediaUploader.uploadFile(
+                        userId = uid,
+                        artworkId = artworkId,
+                        fileName = primaryFileName,
+                        uri = primaryUri,
+                        mimeType = primaryMeta.mimeType,
+                        knownSizeBytes = primaryMeta.fileSizeBytes,
+                        onTaskCreated = { task -> activeUploadTask = task },
+                        onProgress = { progress ->
+                            _uploadProgress.value = UploadProgressState(
+                                phaseLabel = uploadLabel,
+                                bytesTransferred = progress.bytesTransferred,
+                                totalBytes = progress.totalBytes,
+                                fraction = progress.fraction
+                            )
+                        }
+                    ).getOrElse { err ->
+                        val msg = FirebaseStorageMediaUploader.friendlyErrorMessage(err)
+                        _uploadError.value = msg
+                        emitFeedback(msg, AppSound.DENIED)
+                        return@launch
+                    }
+                    activeUploadTask = null
+                    uploadedStoragePaths.add(primaryUpload.storagePath)
+
+                    var finalImageUrl = if (isVideo) "" else primaryUpload.downloadUrl
+                    val finalVideoUrl = if (isVideo) primaryUpload.downloadUrl else ""
+                    val uploadedExtraUrls = mutableListOf<String>()
+
+                    if (isVideo && primaryMeta.posterJpegBytes != null) {
+                        _uploadProgress.value = UploadProgressState(
+                            phaseLabel = "Uploading video cover…",
+                            bytesTransferred = 0L,
+                            totalBytes = primaryMeta.posterJpegBytes.size.toLong(),
+                            fraction = 0f
+                        )
+                        val posterRes = FirebaseStorageMediaUploader.uploadBytes(
+                            userId = uid,
+                            artworkId = artworkId,
+                            fileName = "poster.jpg",
+                            bytes = primaryMeta.posterJpegBytes,
+                            mimeType = "image/jpeg",
+                            onTaskCreated = { task -> activeUploadTask = task },
+                            onProgress = { progress ->
+                                _uploadProgress.value = UploadProgressState(
+                                    phaseLabel = "Uploading video cover…",
+                                    bytesTransferred = progress.bytesTransferred,
+                                    totalBytes = progress.totalBytes,
+                                    fraction = progress.fraction
+                                )
+                            }
+                        )
+                        activeUploadTask = null
+                        posterRes.onSuccess { uploadedPoster ->
+                            finalImageUrl = uploadedPoster.downloadUrl
+                            uploadedStoragePaths.add(uploadedPoster.storagePath)
+                        }
+                    } else if (!isVideo && extraMetas.isNotEmpty()) {
+                        extraMetas.forEachIndexed { idx, extraMeta ->
+                            val ext = FirebaseStorageMediaUploader.fileExtensionForMime(extraMeta.mimeType, false)
+                            val label = "Uploading photo ${idx + 2} of ${1 + extraMetas.size}…"
+                            _uploadProgress.value = UploadProgressState(
+                                phaseLabel = label,
+                                bytesTransferred = 0L,
+                                totalBytes = extraMeta.fileSizeBytes,
+                                fraction = 0f
+                            )
+                            val extraUpload = FirebaseStorageMediaUploader.uploadFile(
+                                userId = uid,
+                                artworkId = artworkId,
+                                fileName = "photo_${idx + 1}.$ext",
+                                uri = extraImageUris[idx],
+                                mimeType = extraMeta.mimeType,
+                                knownSizeBytes = extraMeta.fileSizeBytes,
+                                onTaskCreated = { task -> activeUploadTask = task },
+                                onProgress = { progress ->
+                                    _uploadProgress.value = UploadProgressState(
+                                        phaseLabel = label,
+                                        bytesTransferred = progress.bytesTransferred,
+                                        totalBytes = progress.totalBytes,
+                                        fraction = progress.fraction
+                                    )
+                                }
+                            ).getOrElse { err ->
+                                val msg = FirebaseStorageMediaUploader.friendlyErrorMessage(err)
+                                _uploadError.value = msg
+                                emitFeedback(msg, AppSound.DENIED)
+                                return@launch
+                            }
+                            activeUploadTask = null
+                            uploadedStoragePaths.add(extraUpload.storagePath)
+                            uploadedExtraUrls.add(extraUpload.downloadUrl)
+                        }
+                    }
+
+                    _uploadProgress.value = UploadProgressState(phaseLabel = "Saving post…", fraction = null)
+                    val profile = (userProfile.value as? UiState.Success)?.data
+                    val creatorName = profile?.username?.takeIf { it.isNotBlank() }
+                        ?: authDisplayName?.takeIf { it.isNotBlank() }
+                        ?: "Artist"
+                    val creatorAvatar = profile?.avatarUrl?.takeIf { it.isNotBlank() }
+                        ?: authPhotoUrl.orEmpty()
+
+                    repository!!.publishArtwork(
+                        title = title,
+                        description = description,
+                        category = category,
+                        creatorUsername = creatorName,
+                        creatorAvatarUrl = creatorAvatar,
+                        imageUrl = finalImageUrl,
+                        videoUrl = finalVideoUrl,
+                        mediaType = if (isVideo) "video" else "image",
+                        madeWithAi = madeWithAi,
+                        matureContent = effectiveMatureContent,
+                        hashtags = hashtags,
+                        externalLink = normalizedLink,
+                        mediaHash = candidateMediaHash,
+                        perceptualHash = "",
+                        encodedMedia = null,
+                        extraEncodedPhotos = emptyList(),
+                        artworkIdOverride = artworkId,
+                        extraImageUrls = uploadedExtraUrls,
+                        storagePaths = uploadedStoragePaths.toList(),
+                        fileSizeBytes = primaryMeta.fileSizeBytes,
+                        mimeType = primaryMeta.mimeType,
+                        durationSecOverride = primaryMeta.durationSec,
+                        aspectRatioOverride = primaryMeta.aspectRatio
+                    ).onSuccess { savedId ->
+                        committedToFirestore = true
+                        val msg = when {
+                            isVideo -> "Video published to Artspace."
+                            uploadedExtraUrls.isNotEmpty() -> "Published post with ${1 + uploadedExtraUrls.size} photos!"
+                            else -> "Artwork published to Artspace."
+                        }
+                        emitFeedback(msg, AppSound.ACCEPT)
+                        onPublished(savedId)
+                    }.onFailure { error ->
+                        val msg = friendlyErrorMessage(error, "Could not publish artwork.")
+                        _uploadError.value = msg
+                        emitFeedback(msg, AppSound.DENIED)
+                    }
+                    return@launch
+                }
+
+                // --- External URL or Guest Mode fallback path (preserved) ---
                 val encodedMedia = if (selectedImageUri != null) {
                     val encResult = if (isVideo) {
                         ImageMediaHelper.encodeVideoForUpload(context, selectedImageUri)
@@ -792,6 +1129,7 @@ class ArtspaceViewModel(
                 }
 
                 // Automatic 18+ detection (multimodal Gemini vision + text via Firebase AI Logic)
+                _uploadProgress.value = UploadProgressState(phaseLabel = "Scanning for 18+ content…", fraction = null)
                 _isScanningContent.value = true
                 val scanResult = try {
                     MatureContentDetector.analyzeSubmission(
@@ -834,7 +1172,6 @@ class ArtspaceViewModel(
                     }
                     is MatureScanResult.Error -> {
                         if (scanResult.isUnavailable && guestStore != null) {
-                            // Unconfigured Firebase build in device-local Guest Mode: allow local draft using keyword safety check above
                             matureContent && canPostMature
                         } else {
                             val msg = "Could not run automatic 18+ check: ${scanResult.message}"
@@ -862,6 +1199,7 @@ class ArtspaceViewModel(
                         encodedMedia = encodedMedia,
                         extraEncodedPhotos = extraEncodedPhotos
                     )
+                    committedToFirestore = true
                     val msg = when {
                         isVideo -> "Video saved locally (Guest Mode)."
                         extraEncodedPhotos.isNotEmpty() -> "${1 + extraEncodedPhotos.size} photos saved locally (Guest Mode)."
@@ -896,6 +1234,7 @@ class ArtspaceViewModel(
                         encodedMedia = encodedMedia,
                         extraEncodedPhotos = extraEncodedPhotos
                     ).onSuccess { artworkId ->
+                        committedToFirestore = true
                         val msg = when {
                             isVideo -> "Video published to Artspace."
                             extraEncodedPhotos.isNotEmpty() -> "Published post with ${1 + extraEncodedPhotos.size} photos!"
@@ -909,11 +1248,22 @@ class ArtspaceViewModel(
                         emitFeedback(msg, AppSound.DENIED)
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } finally {
+                if (!committedToFirestore && uploadedStoragePaths.isNotEmpty()) {
+                    withContext(NonCancellable) {
+                        FirebaseStorageMediaUploader.deletePaths(uploadedStoragePaths)
+                    }
+                }
+                activeUploadTask = null
+                activeUploadJob = null
                 _isScanningContent.value = false
+                _uploadProgress.value = null
                 _isUploading.value = false
             }
         }
+        activeUploadJob = job
     }
 
     fun updateArtwork(
@@ -1026,7 +1376,7 @@ class ArtspaceViewModel(
                 emitFeedback("Artwork deleted.", AppSound.CANCEL)
                 onDeleted()
             } else {
-                repository!!.deleteArtwork(artwork.id, artwork.hasInlineMedia)
+                repository!!.deleteArtwork(artwork.id, artwork.hasInlineMedia, artwork.storagePaths)
                     .onSuccess {
                         _fullMediaCache.value = _fullMediaCache.value - artwork.id
                         emitFeedback("Artwork deleted.", AppSound.CANCEL)

@@ -1,0 +1,53 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Global safety net: deny all access by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidFileName(name) {
+      return name.size() >= 1 &&
+             name.size() <= 128 &&
+             name.matches('^[a-zA-Z0-9_.\\-]+$');
+    }
+
+    function isValidImageUpload() {
+      return request.resource.contentType != null &&
+             request.resource.contentType.matches('image/(jpeg|jpg|png|webp)') &&
+             request.resource.size > 0 &&
+             request.resource.size <= 25 * 1024 * 1024;
+    }
+
+    function isValidVideoUpload() {
+      return request.resource.contentType != null &&
+             request.resource.contentType.matches('video/(mp4|quicktime|webm|x-matroska|3gpp|x-msvideo)') &&
+             request.resource.size > 0 &&
+             request.resource.size <= 10 * 1024 * 1024 * 1024;
+    }
+
+    // Artspace user-owned media uploads (photos, video clips, video posters)
+    // Path structure: artworks/{userId}/{artworkId}/{fileName}
+    match /artworks/{userId}/{artworkId}/{fileName} {
+      allow read: if isSignedIn();
+
+      allow create, update: if isOwner(userId) &&
+                               artworkId.size() >= 1 &&
+                               artworkId.size() <= 128 &&
+                               artworkId.matches('^[a-zA-Z0-9_\\-]+$') &&
+                               isValidFileName(fileName) &&
+                               (isValidImageUpload() || isValidVideoUpload());
+
+      allow delete: if isOwner(userId);
+    }
+  }
+}

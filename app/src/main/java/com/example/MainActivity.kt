@@ -540,6 +540,7 @@ private fun ArtspaceShell(
     val trendingHashtagCategories by viewModel.trendingHashtagCategories.collectAsStateWithLifecycle()
     val isUploading by viewModel.isUploading.collectAsStateWithLifecycle()
     val isScanningContent by viewModel.isScanningContent.collectAsStateWithLifecycle()
+    val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
     val uploadError by viewModel.uploadError.collectAsStateWithLifecycle()
     val isBusy by viewModel.isActionBusy.collectAsStateWithLifecycle()
     val fullMediaCache by viewModel.fullMediaCache.collectAsStateWithLifecycle()
@@ -897,6 +898,8 @@ private fun ArtspaceShell(
                             UploadScreen(
                                 isUploading = isUploading,
                                 isScanningContent = isScanningContent,
+                                uploadProgress = uploadProgress,
+                                onCancelUpload = { viewModel.cancelUpload() },
                                 uploadErrorMessage = uploadError,
                                 onClearUploadError = { viewModel.clearUploadError() },
                                 myArtworksState = userArtworksState,

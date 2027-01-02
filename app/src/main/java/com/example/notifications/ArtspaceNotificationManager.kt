@@ -72,6 +72,7 @@ object ArtspaceNotificationManager {
     private const val WORK_NAME = "artspace_periodic_gallery_reminder"
     private const val NOTIFICATION_ID = 6001
     private const val FOLLOWING_NOTIFICATION_BASE_ID = 20000
+    private const val NOTIFICATION_ACCENT_COLOR = 0xFF111111.toInt()
 
     private const val PREFS_NAME = "artspace_notification_prefs"
     private const val KEY_ENABLED = "reminders_enabled"
@@ -327,6 +328,7 @@ object ArtspaceNotificationManager {
 
         val builder = NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_artspace)
+            .setColor(NOTIFICATION_ACCENT_COLOR)
             .setContentTitle(message.title)
             .setContentText(message.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message.body))
@@ -400,6 +402,7 @@ object ArtspaceNotificationManager {
 
         val builder = NotificationCompat.Builder(appContext, FOLLOWING_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_artspace)
+            .setColor(NOTIFICATION_ACCENT_COLOR)
             .setContentTitle(notifTitle)
             .setContentText(notifBody)
             .setStyle(NotificationCompat.BigTextStyle().bigText(notifBody))

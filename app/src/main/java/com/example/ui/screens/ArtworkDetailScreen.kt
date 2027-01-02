@@ -212,8 +212,8 @@ fun ArtworkDetailScreen(
     var deletingComment by remember { mutableStateOf<ArtworkComment?>(null) }
     var commentDraft by remember { mutableStateOf("") }
 
-    // Combine cover + extra photos (prefer HD extraPhotosBase64, fall back to compact thumbnails)
-    val extraSlideCount = maxOf(extraPhotosBase64.size, artwork.extraThumbnailsBase64.size)
+    // Combine cover + extra photos (prefer Cloud Storage HTTPS URLs, then HD base64, then compact thumbnails)
+    val extraSlideCount = maxOf(extraPhotosBase64.size, artwork.extraThumbnailsBase64.size, artwork.extraImageUrls.size)
     val totalSlides = if (artwork.isVideo) 1 else 1 + extraSlideCount
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { totalSlides })
 
@@ -1742,22 +1742,25 @@ private fun ArtworkSlideImage(
         )
     } else {
         val extraIdx = slideIndex - 1
+        val remoteUrl = artwork.extraImageUrls.getOrNull(extraIdx).orEmpty()
         val hdBase64 = extraPhotosBase64.getOrNull(extraIdx).orEmpty()
         val thumbBase64 = artwork.extraThumbnailsBase64.getOrNull(extraIdx).orEmpty()
         val payload = hdBase64.ifBlank { thumbBase64 }
         val isHd = hdBase64.isNotBlank()
         val model by produceState<Any?>(
-            initialValue = null,
+            initialValue = remoteUrl.takeIf { it.isNotBlank() },
             key1 = artwork.id,
             key2 = slideIndex,
-            key3 = payload
+            key3 = remoteUrl.ifBlank { payload }
         ) {
-            value = if (payload.isNotBlank()) {
-                withContext(Dispatchers.Default) {
+            value = when {
+                remoteUrl.isNotBlank() -> remoteUrl
+                payload.isNotBlank() -> withContext(Dispatchers.Default) {
                     val key = if (isHd) "extra_hd_${artwork.id}_$slideIndex" else "extra_${artwork.id}_$slideIndex"
                     ImageMediaHelper.decodeBase64Cached(key, payload)
                 }
-            } else null
+                else -> null
+            }
         }
         Box(
             modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),

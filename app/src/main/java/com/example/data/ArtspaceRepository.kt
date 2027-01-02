@@ -860,6 +860,8 @@ class ArtspaceRepository(
         }
     }
 
+    fun newArtworkId(): String = db.collection("artworks").document().id
+
     suspend fun publishArtwork(
         title: String,
         description: String,
@@ -875,8 +877,15 @@ class ArtspaceRepository(
         externalLink: String = "",
         mediaHash: String = "",
         perceptualHash: String = "",
-        encodedMedia: EncodedUploadMedia?,
-        extraEncodedPhotos: List<EncodedUploadMedia> = emptyList()
+        encodedMedia: EncodedUploadMedia? = null,
+        extraEncodedPhotos: List<EncodedUploadMedia> = emptyList(),
+        artworkIdOverride: String? = null,
+        extraImageUrls: List<String> = emptyList(),
+        storagePaths: List<String> = emptyList(),
+        fileSizeBytes: Long = 0L,
+        mimeType: String = "",
+        durationSecOverride: Long = 0L,
+        aspectRatioOverride: Double? = null
     ): Result<String> {
         var path = "artworks"
         return try {
@@ -889,6 +898,10 @@ class ArtspaceRepository(
             val isVideo = mediaType.equals("video", ignoreCase = true)
             val cleanCreator = creatorUsername.trim().ifBlank { "Artist" }.take(40)
             val safeExtras = if (isVideo) emptyList() else extraEncodedPhotos.take(5)
+            val safeExtraUrls = if (isVideo) emptyList() else extraImageUrls.map { it.trim() }
+                .filter { it.startsWith("https://") || it.startsWith("http://") }
+                .take(5)
+            val safeStoragePaths = storagePaths.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(7)
 
             require(cleanTitle.length in 2..80) { "Title must be between 2 and 80 characters." }
             require(cleanDesc.length <= 600) { "Description must be 600 characters or fewer." }
@@ -902,12 +915,17 @@ class ArtspaceRepository(
                 }
             }
 
-            val artworkRef = db.collection("artworks").document()
+            val artworkRef = if (!artworkIdOverride.isNullOrBlank()) {
+                db.collection("artworks").document(artworkIdOverride)
+            } else {
+                db.collection("artworks").document()
+            }
             val artworkId = artworkRef.id
             path = artworkRef.path
 
             val hasInline = encodedMedia != null
-            val aspectRatio = encodedMedia?.aspectRatio ?: if (isVideo) 1.33 else 0.78
+            val aspectRatio = aspectRatioOverride ?: encodedMedia?.aspectRatio ?: if (isVideo) 1.33 else 0.78
+            val durationSec = if (durationSecOverride > 0L) durationSecOverride else (encodedMedia?.durationSec ?: 0L)
 
             val cleanHashtags = hashtags
                 .map { HashtagHelper.normalizeTag(it) }
@@ -925,10 +943,10 @@ class ArtspaceRepository(
                 put("title", cleanTitle)
                 put("description", cleanDesc)
                 put("category", category.label)
-                put("imageUrl", if (hasInline || isVideo) "" else cleanImageUrl.take(1000))
+                put("imageUrl", if (hasInline) "" else cleanImageUrl.take(1000))
                 put("videoUrl", if (isVideo && !hasInline) cleanVideoUrl.take(1000) else "")
                 put("mediaType", if (isVideo) "video" else "image")
-                put("durationSec", encodedMedia?.durationSec ?: 0L)
+                put("durationSec", durationSec.coerceIn(0L, 7200L))
                 put("hasInlineMedia", hasInline)
                 if (encodedMedia != null && encodedMedia.thumbnailBase64.isNotBlank()) {
                     put("thumbnailBase64", encodedMedia.thumbnailBase64)
@@ -936,6 +954,18 @@ class ArtspaceRepository(
                 if (safeExtras.isNotEmpty()) {
                     put("extraThumbnailsBase64", safeExtras.map { it.thumbnailBase64 }.filter { it.isNotBlank() })
                     put("photoCount", (1 + safeExtras.size).toLong())
+                } else if (safeExtraUrls.isNotEmpty()) {
+                    put("extraImageUrls", safeExtraUrls.map { it.take(1000) })
+                    put("photoCount", (1 + safeExtraUrls.size).toLong())
+                }
+                if (safeStoragePaths.isNotEmpty()) {
+                    put("storagePaths", safeStoragePaths)
+                }
+                if (fileSizeBytes > 0L) {
+                    put("fileSizeBytes", fileSizeBytes.coerceAtMost(FirebaseStorageMediaUploader.MAX_VIDEO_UPLOAD_BYTES))
+                }
+                if (mimeType.isNotBlank()) {
+                    put("mimeType", mimeType.take(64))
                 }
                 if (cleanExternalLink.isNotEmpty()) {
                     put("externalLink", cleanExternalLink)
@@ -1046,7 +1076,11 @@ class ArtspaceRepository(
         }
     }
 
-    suspend fun deleteArtwork(artworkId: String, hasInlineMedia: Boolean): Result<Unit> {
+    suspend fun deleteArtwork(
+        artworkId: String,
+        hasInlineMedia: Boolean,
+        storagePaths: List<String> = emptyList()
+    ): Result<Unit> {
         val path = "artworks/$artworkId"
         return try {
             requireUserId()
@@ -1063,6 +1097,9 @@ class ArtspaceRepository(
                     db.collection("artworks").document(artworkId).collection("photos").document("$i").delete().await()
                 } catch (_: Exception) {
                 }
+            }
+            if (storagePaths.isNotEmpty()) {
+                FirebaseStorageMediaUploader.deletePaths(storagePaths)
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

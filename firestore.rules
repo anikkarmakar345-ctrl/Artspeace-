@@ -153,6 +153,10 @@ service cloud.firestore {
              data.hasInlineMedia is bool &&
              (!('thumbnailBase64' in data) || (data.thumbnailBase64 is string && data.thumbnailBase64.size() <= 160000)) &&
              (!('extraThumbnailsBase64' in data) || (data.extraThumbnailsBase64 is list && data.extraThumbnailsBase64.size() <= 5)) &&
+             (!('extraImageUrls' in data) || (data.extraImageUrls is list && data.extraImageUrls.size() <= 5)) &&
+             (!('storagePaths' in data) || (data.storagePaths is list && data.storagePaths.size() <= 7)) &&
+             (!('fileSizeBytes' in data) || (data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 10737418240)) &&
+             (!('mimeType' in data) || (data.mimeType is string && data.mimeType.size() <= 64)) &&
              (!('photoCount' in data) || (data.photoCount is int && data.photoCount >= 1 && data.photoCount <= 6)) &&
              (!('externalLink' in data) || isValidExternalLink(data.externalLink)) &&
              data.aspectRatio is number &&
@@ -498,7 +502,7 @@ service cloud.firestore {
                        incoming().saveCount == 0 &&
                        incoming().reportCount == 0 &&
                        incoming().keys().hasAll(['creatorId', 'creatorUsername', 'title', 'description', 'category', 'imageUrl', 'hasInlineMedia', 'aspectRatio', 'moderationStatus', 'likeCount', 'saveCount', 'reportCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['creatorId', 'creatorUsername', 'creatorAvatarUrl', 'title', 'description', 'category', 'imageUrl', 'videoUrl', 'mediaType', 'durationSec', 'hasInlineMedia', 'thumbnailBase64', 'extraThumbnailsBase64', 'photoCount', 'externalLink', 'aspectRatio', 'madeWithAi', 'matureContent', 'hashtags', 'mediaHash', 'perceptualHash', 'moderationStatus', 'likeCount', 'saveCount', 'reportCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['creatorId', 'creatorUsername', 'creatorAvatarUrl', 'title', 'description', 'category', 'imageUrl', 'videoUrl', 'mediaType', 'durationSec', 'hasInlineMedia', 'thumbnailBase64', 'extraThumbnailsBase64', 'extraImageUrls', 'storagePaths', 'fileSizeBytes', 'mimeType', 'photoCount', 'externalLink', 'aspectRatio', 'madeWithAi', 'matureContent', 'hashtags', 'mediaHash', 'perceptualHash', 'moderationStatus', 'likeCount', 'saveCount', 'reportCount', 'createdAt', 'updatedAt']) &&
                        (incoming().get('matureContent', false) == false || isAdultUser(request.auth.uid)) &&
                        isValidTimestamp(incoming().createdAt) &&
                        isValidArtwork(incoming());

@@ -559,48 +559,65 @@ object ImageMediaHelper {
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val isVideo = artwork.isVideo
-            val rawBytes = if (isVideo) {
-                when {
-                    !fullMediaBase64.isNullOrBlank() -> Base64.decode(fullMediaBase64, Base64.NO_WRAP)
-                    artwork.videoUrl.startsWith("https://") || artwork.videoUrl.startsWith("http://") -> {
-                        val connection = (URL(artwork.videoUrl).openConnection() as HttpURLConnection).apply {
-                            connectTimeout = 10_000
-                            readTimeout = 20_000
-                            instanceFollowRedirects = true
-                        }
-                        try {
-                            connection.inputStream.use { it.readBytes() }
-                        } finally {
-                            connection.disconnect()
-                        }
-                    }
-                    else -> null
-                }
-            } else {
-                resolveArtworkBytes(context, artwork, fullMediaBase64)
-            } ?: return@withContext Result.failure(
-                IllegalStateException(if (isVideo) "Video could not be loaded." else "Artwork image could not be loaded.")
-            )
+            val remoteVideoUrl = if (isVideo && fullMediaBase64.isNullOrBlank() &&
+                (artwork.videoUrl.startsWith("https://") || artwork.videoUrl.startsWith("http://"))
+            ) {
+                artwork.videoUrl
+            } else null
+
+            val rawBytes: ByteArray? = when {
+                remoteVideoUrl != null -> null
+                isVideo -> if (!fullMediaBase64.isNullOrBlank()) Base64.decode(fullMediaBase64, Base64.NO_WRAP) else null
+                else -> resolveArtworkBytes(context, artwork, fullMediaBase64)
+            }
+            if (remoteVideoUrl == null && rawBytes == null) {
+                return@withContext Result.failure(
+                    IllegalStateException(if (isVideo) "Video could not be loaded." else "Artwork image could not be loaded.")
+                )
+            }
 
             val savedAtMs = System.currentTimeMillis()
-            val outputBytes = if (isVideo) {
-                rawBytes
-            } else {
-                ArtspaceDownloadProvenance.stampAndEmbedProvenance(
+            val outputBytes: ByteArray? = when {
+                remoteVideoUrl != null -> null
+                isVideo -> rawBytes
+                else -> ArtspaceDownloadProvenance.stampAndEmbedProvenance(
                     context = context,
-                    sourceBytes = rawBytes,
+                    sourceBytes = rawBytes!!,
                     artwork = artwork,
                     downloadedAtMs = savedAtMs
                 )
             }
 
-            val mimeType = if (isVideo) "video/mp4" else "image/jpeg"
+            val mimeType = if (isVideo) {
+                artwork.mimeType.takeIf { it.startsWith("video/") } ?: "video/mp4"
+            } else {
+                "image/jpeg"
+            }
             val albumName = ArtspaceDownloadProvenance.ALBUM_FOLDER_NAME
             val fileName = ArtspaceDownloadProvenance.buildArtspaceFileName(
                 title = artwork.title,
                 isVideo = isVideo,
                 timestampMs = savedAtMs
             )
+
+            fun writePayload(out: java.io.OutputStream) {
+                if (remoteVideoUrl != null) {
+                    val connection = (URL(remoteVideoUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 15_000
+                        readTimeout = 60_000
+                        instanceFollowRedirects = true
+                    }
+                    try {
+                        connection.inputStream.use { input ->
+                            input.copyTo(out, bufferSize = 32 * 1024)
+                        }
+                    } finally {
+                        connection.disconnect()
+                    }
+                } else {
+                    out.write(outputBytes!!)
+                }
+            }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val collectionUri = if (isVideo) {
@@ -633,7 +650,7 @@ object ImageMediaHelper {
 
                 try {
                     resolver.openOutputStream(uri)?.use { stream ->
-                        stream.write(outputBytes)
+                        writePayload(stream)
                     } ?: throw IllegalStateException("Unable to open gallery output stream.")
 
                     val doneValues = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
@@ -652,7 +669,7 @@ object ImageMediaHelper {
                     return@withContext Result.failure(IllegalStateException("Unable to create $albumName gallery folder."))
                 }
                 val outFile = File(artspaceDir, fileName)
-                FileOutputStream(outFile).use { it.write(outputBytes) }
+                FileOutputStream(outFile).use { writePayload(it) }
                 MediaScannerConnection.scanFile(
                     context.applicationContext,
                     arrayOf(outFile.absolutePath),
